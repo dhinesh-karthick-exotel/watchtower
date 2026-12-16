@@ -15,6 +15,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app import services as S
+from app.triggers import minutes_setting
 from app.auth import hash_password
 from app.models import Account, Runner, ToolDefault, User, UserSession
 from app.runner_api import get_db
@@ -104,6 +105,19 @@ def remove_account(db: Session, target: User, account_id: int):
     db.commit()
 
 
+def set_domains(db: Session, target: User, account_id: int, domains: str):
+    """Email domains of an account (e.g. "acme.com, acme.io"), used to match new-email triggers."""
+    import re
+    a = db.get(Account, account_id)
+    if not a or a.user_id != target.id:
+        raise HTTPException(404)
+    parts = [d.strip().lower().lstrip("@") for d in domains.replace(";", ",").split(",") if d.strip()]
+    if any(not re.match(r"^[a-z0-9.-]+\.[a-z]{2,}$", d) for d in parts):
+        raise HTTPException(400, "Domains look like acme.com (comma separated)")
+    a.email_domains = ", ".join(parts)[:300]
+    db.commit()
+
+
 def set_tool_level(db: Session, target: User, tool: str, level: str):
     if level not in LEVELS or tool not in BY_ID or BY_ID[tool].always_on:
         raise HTTPException(400, "Unknown tool or level")
@@ -150,7 +164,8 @@ def users_page(request: Request, error: str = "", me=Depends(admin_dep), db: Ses
     online = {u.id: any(S.runner_online(r) for r in runners if r.user_id == u.id) for u in users}
     return _page(request, "admin_users.html", user=me, users=users, online=online, error=error,
                  accounts={u.id: S.user_accounts(db, u.id) for u in users},
-                 active=active_count(db), max_users=MAX_USERS, min_password=MIN_PASSWORD)
+                 active=active_count(db), max_users=MAX_USERS, min_password=MIN_PASSWORD,
+                 checks={k: minutes_setting(k) for k in ("EMAIL_CHECK_MINUTES", "REPLY_CHECK_MINUTES")})
 
 
 @router.post("/users")
@@ -198,6 +213,12 @@ def account_add_form(user_id: int, name: str = Form(...), me=Depends(admin_dep),
 @router.post("/users/{user_id}/accounts/{account_id}/remove")
 def account_remove_form(user_id: int, account_id: int, me=Depends(admin_dep), db: Session = Depends(get_db)):
     return _do(f"/admin/users/{user_id}", remove_account, db, get_user(db, user_id), account_id)
+
+
+@router.post("/users/{user_id}/accounts/{account_id}/domains")
+def account_domains_form(user_id: int, account_id: int, domains: str = Form(""), me=Depends(admin_dep),
+                         db: Session = Depends(get_db)):
+    return _do(f"/admin/users/{user_id}", set_domains, db, get_user(db, user_id), account_id, domains)
 
 
 @router.post("/users/{user_id}/tools")

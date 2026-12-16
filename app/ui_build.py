@@ -63,7 +63,7 @@ async def task_save(request: Request, user=Depends(user_dep), db: Session = Depe
         if e.status_code != 400:
             raise
         return editor(request, db, user, task, error=e.detail)
-    return back("/")
+    return back("/tasks")
 
 
 # ---------- skills ----------

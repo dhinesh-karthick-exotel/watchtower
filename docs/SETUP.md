@@ -84,6 +84,12 @@ After quitting and reopening the **Claude desktop app** once, you can ask in any
 Claude shows a small "watchtower" tool card and asks you to allow it the first time. In the **terminal**
 (`claude`), it works the same way. **Approvals are only given in the app**: Claude gives you the link.
 
+### Notifications
+
+In **Settings → Notifications**: keep **Mac notification** on, and optionally paste a Google Chat space only you
+are in (open it in Chat: `chat.google.com/room/AAAA…` → `spaces/AAAA…`). The Chat option needs the Google Chat
+connector turned on in claude.ai. Clicking a Mac notification does not open the app: open Watchtower to act.
+
 ### Useful commands
 
 | What | Command |
@@ -92,6 +98,7 @@ Claude shows a small "watchtower" tool card and asks you to allow it the first t
 | Check connections | `~/.watchtower/venv/bin/python -m runner check` |
 | See what the runner is doing | `tail -f ~/.watchtower/runner.log` |
 | Restart the runner | `launchctl kickstart -k gui/$(id -u)/com.watchtower.runner` |
+| Put a sample email in the mock inbox (demo) | `~/.watchtower/venv/bin/python -m runner mock-email "dana@acme.example" "Subject" "Text"` |
 | Switch to sample data / live | `~/.watchtower/venv/bin/python -m runner mode mock` (or `live`), then restart |
 | Update to the latest version | Get a new command in Settings and run it again |
 | Remove everything | `~/.watchtower/uninstall.sh` (then revoke the laptop in Settings) |
@@ -143,13 +150,22 @@ Then in the app, **Admin**:
   password, revoke laptops.
 - Admins don't see other people's tasks, runs, skills or knowledge.
 
-Demo data for trying things out: `SEED_PASSWORD=<pick one> .venv/bin/python -m app.seed` creates
-asha@example.com (admin) and ravi@example.com.
+- **Account email domains** (on each person's page): e.g. `acme.com`, so new-email triggers know which account
+  an email is about.
+
+Example tasks and workflows (published in the Library under the first admin; safe to run again):
+`.venv/bin/python -m app.seed examples`. Demo users for trying things out:
+`SEED_PASSWORD=<pick one> .venv/bin/python -m app.seed` creates asha@example.com (admin) and ravi@example.com
+plus the examples.
+
+**Background check times** (set when starting the app): `EMAIL_CHECK_MINUTES=5` (Gmail for email triggers),
+`REPLY_CHECK_MINUTES=5` (threads a run waits on), `APP_TIMEZONE=Asia/Kolkata` (schedules). Each check is a
+small Claude run on that person's plan, so don't set them very low.
 
 ### Changing the database tables
 
-No migrations yet. New tables are created automatically when the app starts. If columns change, back up
-`csm_engine.db` first; the app's maintainer rebuilds it keeping the data.
+No migrations yet. New tables and new columns are added automatically when the app starts. Back up
+`csm_engine.db` before updating anyway. Renamed or removed columns need the maintainer to rebuild it.
 
 ---
 

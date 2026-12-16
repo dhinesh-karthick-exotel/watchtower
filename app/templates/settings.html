@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% block body %}
-<h2>Settings</h2>
+<div class="head"><h1>Settings</h1></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
 <div class="card">
   <h3>Set up this laptop</h3>
   <p class="muted">One command installs the runner, pairs this laptop with your account, keeps it running in the
@@ -15,11 +16,26 @@
     <tr><th>Runner</th><th>Status</th><th>Tools</th><th></th></tr>
     {% for r in runners %}
     <tr><td>{{ r.name }}</td>
-      <td>{% if r.revoked_at %}revoked{% elif online[r.id] %}online{% else %}offline{% endif %}</td>
-      <td class="muted">{{ r.tool_status | tojson }}</td>
+      <td>{% if r.revoked_at %}<span class="pill p-gry">Revoked</span>{% elif online[r.id] %}<span class="pill p-grn">Online</span>{% else %}<span class="pill p-gry">Offline</span>{% endif %}</td>
+      <td class="muted sm">{% set ts = r.tool_status or {} %}{% if ts.mode %}{{ "Sample data (mock)" if ts.mode == "mock" else "Live" }}{% endif %}{% if ts.auth %} · {{ {"claude_login": "Claude login", "api_key": "API key"}.get(ts.auth, ts.auth) }}{% endif %}{% if ts.connectors %} · {{ ts.connectors | join(", ") }}{% endif %}</td>
       <td>{% if not r.revoked_at %}<form method="post" action="/settings/runners/{{ r.id }}/revoke"><button>Revoke</button></form>{% endif %}</td></tr>
     {% endfor %}
   </table>
+</div>
+<div class="card" id="notifications">
+  <h3>Notifications</h3>
+  <p class="muted">When something needs you (an approval, a failed run, no reply in time) Watchtower tells you here
+  (the bell) and, through your laptop, in these places too.</p>
+  <form method="post" action="/settings/notifications" class="fields">
+    <label><input type="checkbox" name="notify_mac" value="1" {% if user.notify_mac %}checked{% endif %}> Mac notification
+      <span class="mut sm">(click opens nothing; open Watchtower to act)</span></label>
+    <label class="fld"><span>Google Chat space</span><input name="notify_chat_space" value="{{ user.notify_chat_space }}" placeholder="spaces/AAAA… (leave empty for none)"></label>
+    <p class="mut sm" style="margin:0">Use a space only you are in (for example a DM with yourself or a small "Watchtower alerts" space). Find its id in the
+    Chat link: <code>chat.google.com/room/<b>AAAA…</b></code> becomes <code>spaces/AAAA…</code>. Needs the Google Chat connector on in claude.ai.
+    Messages are grouped, checked about every 15 seconds.</p>
+    <p><button class="pri">Save</button></p>
+  </form>
+  <p class="mut sm">Laptops check Gmail for email triggers every {{ checks.email }} min and reply threads every {{ checks.reply }} min (set by your admin).</p>
 </div>
 <div class="card">
   <h3>Claude connections</h3>
@@ -27,7 +43,7 @@
   <table>
     {% for t in connections %}
     <tr><td>{{ t.name }}</td><td class="muted">{{ "laptop (desktop app, terminal)" if t.kind == "laptop" else "claude.ai sign-in" }}</td>
-      <td class="muted">{% if t.last_used_at %}last used {{ t.last_used_at.strftime("%d %b %H:%M") }} UTC{% endif %}</td>
+      <td class="muted">{% if t.last_used_at %}last used {{ (t.last_used_at | lt("%d %b %H:%M")) }}{% endif %}</td>
       <td><form method="post" action="/settings/connections/{{ t.id }}/revoke"><button>Disconnect</button></form></td></tr>
     {% else %}<tr><td class="muted">None yet. Run the setup command above on your laptop.</td></tr>{% endfor %}
   </table>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block body %}
-<h2>Skills</h2>
+<div class="head"><h1>Skills</h1></div>
 <div class="card">
   {% for s in skills %}<a href="/skills/{{ s.id }}">{{ s.name }}</a>{% if not loop.last %} · {% endif %}{% else %}
   <span class="muted">No skills yet.</span>{% endfor %}
@@ -12,7 +12,13 @@
   <p><b>When to use it</b><br><textarea name="when_to_use" rows="3">{{ skill.when_to_use if skill else '' }}</textarea></p>
   <p><b>Steps</b><br><textarea name="steps" rows="8">{{ skill.steps if skill else '' }}</textarea></p>
   <p><b>Examples</b> <span class="muted">(optional)</span><br><textarea name="examples" rows="4">{{ skill.examples if skill else '' }}</textarea></p>
-  <button>Save skill</button>
+  <button class="pri">Save skill</button>
 </form>
 {% if skill %}<div class="card"><h4>SKILL.md sent to the agent</h4><pre>{{ skill.as_markdown() }}</pre></div>{% endif %}
+{% if skill %}
+<form method="post" action="/library/publish" class="card row">
+  <input type="hidden" name="kind" value="skill"><input type="hidden" name="source_id" value="{{ skill.id }}">
+  <span style="flex:1"><b>Share in the library</b><br><span class="mut sm">Everyone can see and copy a frozen snapshot. Your knowledge and runs stay private. Publishing again updates it.</span></span>
+  <button>Publish to library</button></form>
+{% endif %}
 {% endblock %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% from "_macros.html" import approval_card, icon %}{% block body %}
+<div class="head"><div><h1>Approvals</h1><div class="sub">Every customer email and Salesforce change waits here. Edit before approving if needed; it runs once, exactly as approved.</div></div></div>
+<div class="tabs">
+  <a href="/approvals" class="{{ 'on' if show == 'waiting' }}">Waiting ({{ counts.waiting }})</a>
+  <a href="/approvals?show=proposals" class="{{ 'on' if show == 'proposals' }}">Drafts ({{ counts.proposals }})</a>
+  <a href="/approvals?show=decided" class="{{ 'on' if show == 'decided' }}">Decided</a>
+</div>
+{% if show == "waiting" %}
+{% for w in wf_waiting %}
+<div class="card approval"><div class="row">{{ icon("workflows") }}<b>Workflow approval</b>
+  <span class="mut sm">{{ wf_names.get(w.workflow_id, "Workflow") }} · #{{ w.id }}</span><span class="sp"></span>
+  <a href="/workflow-runs/{{ w.id }}"><button>Review</button></a></div></div>
+{% endfor %}
+{% endif %}
+{% if show == "proposals" %}<p class="mut sm">Drafts are actions the agent prepared at "draft" level. Nothing was sent; copy what you need.</p>{% endif %}
+{% for x in items %}{{ approval_card(x, "/approvals" ~ ("?show=" ~ show if show != "waiting" else "")) }}
+{% else %}{% if not (show == "waiting" and wf_waiting) %}<div class="card empty">Nothing here.</div>{% endif %}{% endfor %}
+{% endblock %}

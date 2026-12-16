@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
-<h2>Admin · Users</h2>
-{% if error %}<div class="card waiting">{{ error }}</div>{% endif %}
+<div class="head"><h1>Admin · Users</h1></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
 <div class="card">
   <p class="muted">You manage who can sign in, which accounts each person works on and which tools they may use.
   Each person's tasks, runs, skills and knowledge stay private to them.</p>
@@ -28,4 +28,8 @@
   </form>
   <p class="muted">Share the first password with them privately. You can reset it later.</p>
 </div>
+<div class="card"><h3>Background checks</h3>
+  <p class="mut sm">Each laptop checks Gmail for email triggers every <b>{{ checks.EMAIL_CHECK_MINUTES }} min</b> and threads that runs wait on every
+  <b>{{ checks.REPLY_CHECK_MINUTES }} min</b>. Change with <code>EMAIL_CHECK_MINUTES</code> and <code>REPLY_CHECK_MINUTES</code> on the app server, then restart it.
+  Each check is a small Claude run on that person's plan. Schedules use the <code>APP_TIMEZONE</code> clock.</p></div>
 {% endblock %}

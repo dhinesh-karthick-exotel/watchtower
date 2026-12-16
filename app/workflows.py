@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from app import services as S
 from app.db import utcnow
 from app.models import Run, Task, User, Workflow, WorkflowRun
+from app.notify import notify
 from shared.catalog import BY_ID
 
 STEP_TYPES = ("task", "tool", "condition", "approval", "wait")
@@ -250,6 +251,7 @@ def _finish(wr: WorkflowRun, status: str, error: str = ""):
     wr.status, wr.error, wr.current, wr.finished_at, wr.resume_at = status, error, None, utcnow(), None
 
 
+
 def _go(wr: WorkflowRun, step: dict, target: str):
     if target == "end":
         wr.current = None
@@ -326,11 +328,22 @@ def advance(db: Session, wr: WorkflowRun):
         elif typ == "approval":
             _set(wr, step["id"], status="waiting", message=render(step["message"], wr))
             wr.status = "waiting_approval"
+            db.commit()
+            notify(db, wr.owner_id, "approval", f"Approval needed: {step['name']}",
+                   render(step["message"], wr)[:300], f"/workflow-runs/{wr.id}")
         elif typ == "wait":
             wr.resume_at = utcnow() + timedelta(hours=step["hours"])
             _set(wr, step["id"], status="waiting", until=wr.resume_at.isoformat())
             wr.status = "waiting_time"
     db.commit()
+    if wr.status == "failed":
+        _failed_note(db, wr)
+
+
+def _failed_note(db: Session, wr: WorkflowRun):
+    wf = db.get(Workflow, wr.workflow_id)
+    notify(db, wr.owner_id, "failed", f"Workflow failed: {wf.name if wf else wr.workflow_id}", wr.error[:300],
+           f"/workflow-runs/{wr.id}")
 
 
 def on_run_finished(db: Session, run: Run):
@@ -350,6 +363,8 @@ def on_run_finished(db: Session, run: Run):
         _finish(wr, "failed" if run.status == "failed" else "cancelled",
                 f"{step['name']}: the run {run.status}" + (f" ({run.error})" if run.error else ""))
         db.commit()
+        if wr.status == "failed":
+            _failed_note(db, wr)
 
 
 def decide(db: Session, user: User, wr: WorkflowRun, approve: bool, comment: str = ""):

@@ -8,11 +8,13 @@
     python -m runner mcp                   used by Claude (desktop app, terminal) to reach Watchtower
     python -m runner desktop-config add|remove   add/remove Watchtower in the Claude desktop app
     python -m runner mock-reply <thread> <text> [--from NAME]   reply in a mock Chat thread (demo)
+    python -m runner mock-email <from> <subject> <text>          put an email in the mock inbox (demo)
 """
 import argparse
 import asyncio
 import platform
 import sys
+import time
 
 from runner import config, local_state
 from runner.check_setup import check_all
@@ -21,6 +23,7 @@ from runner.engine import Engine
 from runner.tools import mock_post
 
 POLL_SECONDS = 3
+SIDE_CHECK_SECONDS = 15  # email triggers and notifications (the app decides when a Gmail check is due)
 
 
 async def connectors_for(cfg: config.Config) -> dict:
@@ -69,7 +72,12 @@ async def run():
     providers = build_providers(cfg, connectors)
     client = AppClient(cfg.app_url, cfg.token)
     connected = {n for n, s in connectors.items() if s.get("status") == "connected"}
-    engine = Engine(client, providers, mock=cfg.mock_tools, connected=connected)
+    if cfg.mock_tools:
+        reader = None
+    else:
+        from runner.watch import ClaudeReader
+        reader = ClaudeReader(connectors)
+    engine = Engine(client, providers, mock=cfg.mock_tools, connected=connected, reader=reader)
     await client.catalog(engine.catalog())  # tells the app which tools this laptop can run
 
     stuck = local_state.get_executing()
@@ -81,8 +89,13 @@ async def run():
               "connectors": sorted(n.removeprefix("claude.ai ") for n in connected)}
     asyncio.create_task(heartbeat_loop(client, engine, status))
     print(f"Runner started ({status}). Polling {cfg.app_url} every {POLL_SECONDS}s. Ctrl+C to stop.")
+    last_side = 0.0
     while True:
         try:
+            if time.monotonic() - last_side > SIDE_CHECK_SECONDS:
+                last_side = time.monotonic()
+                await engine.deliver_notifications()
+                await engine.check_email_triggers()
             await engine.check_waits()
             bundle = await client.claim()
             if bundle:
@@ -110,6 +123,10 @@ def main():
     mr.add_argument("thread")
     mr.add_argument("text")
     mr.add_argument("--from", dest="sender", default="Colleague")
+    me = sub.add_parser("mock-email")
+    me.add_argument("sender")
+    me.add_argument("subject")
+    me.add_argument("text")
     a = p.parse_args()
     if a.cmd == "pair":
         asyncio.run(pair(a.code, a.app))
@@ -139,6 +156,10 @@ def main():
     elif a.cmd == "mock-reply":
         mock_post(a.thread, a.sender, a.text)
         print(f"Posted to {a.thread}. The runner will pick it up within {POLL_SECONDS}s.")
+    elif a.cmd == "mock-email":
+        from runner.watch import mock_email
+        print(f"Email {mock_email(a.sender, a.subject, a.text)} is in the mock inbox. "
+              "Email triggers pick it up at their next check.")
 
 
 if __name__ == "__main__":

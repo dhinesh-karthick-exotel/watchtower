@@ -1,30 +1,35 @@
-{% extends "base.html" %}{% block body %}
-<h2>My tasks <a href="/tasks/new" style="font-size:15px">+ New task</a></h2>
-{% for t in tasks %}
-<div class="card">
-  <b>{{ t.name }}</b> <span class="muted">{{ t.mode }} · {{ t.provider }} / {{ t.model }} ·
-    tools: {{ t.tool_levels | length }}</span> <a href="/tasks/{{ t.id }}/edit">Edit</a>
-  <p class="muted">{{ t.goal }}</p>
-  <form method="post" action="/tasks/{{ t.id }}/run">
-    {% for f in t.input_fields %}
-      {% if f == "account" %}
-        <select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
-      {% else %}
-        <input name="in_{{ f }}" placeholder="{{ f }}" size="50">
-      {% endif %}
-    {% endfor %}
-    <button>Run now</button>
-  </form>
+{% extends "base.html" %}{% from "_macros.html" import pill, approval_card, icon %}{% block body %}
+<div class="head"><div><h1>Good {{ "morning" if now_hour < 12 else "afternoon" if now_hour < 17 else "evening" }}, {{ user.name.split(" ")[0] }}</h1>
+  <div class="sub">Here's what your agents are doing.</div></div><span class="sp"></span>
+  <a href="/tasks"><button class="pri">Run a task</button></a></div>
+<div class="grid4">
+  <a class="stat" href="/approvals"><span>Waiting for your approval</span><b>{{ stats.approvals }}</b></a>
+  <a class="stat" href="/runs?status=running"><span>Running now</span><b>{{ stats.running }}</b></a>
+  <a class="stat" href="/runs?status=waiting_reply"><span>Waiting for a reply</span><b>{{ stats.waiting }}</b></a>
+  <a class="stat" href="/runs?status=done"><span>Finished today</span><b>{{ stats.done }}</b></a>
 </div>
-{% else %}<p class="muted">No tasks yet.</p>{% endfor %}
+{% if not nav.paired %}<div class="hint">Your laptop is not set up yet, so tasks can't run. <a href="/settings">Get your setup command →</a></div>
+{% elif not nav.online %}<div class="hint">Your laptop is offline. Runs wait until it is back (open the lid, check Wi-Fi).</div>{% endif %}
 
-<h2>My runs</h2>
-<div class="card"><table>
-  <tr><th>#</th><th>Task</th><th>Status</th><th></th></tr>
-  {% for r in runs %}
-  <tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ task_names[r.id] }}{% if r.workflow_run_id %} <a class="muted" href="/workflow-runs/{{ r.workflow_run_id }}">workflow #{{ r.workflow_run_id }}</a>{% endif %}</td>
-      <td><span class="status">{{ r.status }}</span></td>
-      <td class="waiting">{{ labels[r.id] }}</td></tr>
-  {% else %}<tr><td colspan="4" class="muted">No runs yet.</td></tr>{% endfor %}
-</table></div>
+<h2>Needs you</h2>
+{% for x in pending[:5] %}{{ approval_card(x, "/") }}{% endfor %}
+{% for w in wf_waiting %}
+<div class="card approval"><div class="row">{{ icon("workflows") }}<b>Workflow approval</b>
+  <span class="mut sm">{{ wf_names.get(w.workflow_id, "Workflow") }} · #{{ w.id }}</span><span class="sp"></span>
+  <a href="/workflow-runs/{{ w.id }}"><button>Review</button></a></div></div>
+{% endfor %}
+{% for r in stuck[:5] %}
+<div class="card" style="border-left:3px solid var(--red)"><div class="row">{{ icon("alert") }}<b>{{ titles[r.id] }}</b>{{ pill(r.status) }}
+  <span class="mut sm">{{ (r.error or labels[r.id] or "")[:120] }}</span><span class="sp"></span><a href="/runs/{{ r.id }}">Open →</a></div></div>
+{% endfor %}
+{% if not pending and not wf_waiting and not stuck %}<div class="card empty">Nothing needs you right now.</div>{% endif %}
+{% if pending | length > 5 %}<p><a href="/approvals">See all {{ pending | length }} approvals →</a></p>{% endif %}
+
+<h2>Recent runs</h2>
+<div class="lst">
+{% for r in recent %}
+  <a href="/runs/{{ r.id }}"><span style="flex:1"><b>{{ titles[r.id] }}</b>{% if r.input.account %} <span class="mut">· {{ r.input.account }}</span>{% endif %}
+    <br><span class="mut sm">#{{ r.id }} · {{ (r.created_at | lt("%d %b %H:%M")) }}{% if labels[r.id] %} · <span class="waiting">{{ labels[r.id] }}</span>{% endif %}</span></span>{{ pill(r.status) }}</a>
+{% else %}<div class="empty">No runs yet. Open <a href="/tasks">Tasks</a> to run one, or copy one from the <a href="/library">Library</a>.</div>{% endfor %}
+</div>
 {% endblock %}

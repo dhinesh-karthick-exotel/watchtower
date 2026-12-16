@@ -51,6 +51,7 @@ class Resume(BaseModel):
     reply_text: str = ""
     reply_from: str = ""
     timed_out: bool = False
+    remind: bool = False  # nobody replied: send one reminder, then wait again
 
 
 class ClaimOut(BaseModel):
@@ -137,12 +138,42 @@ class WaitOut(BaseModel):
     deadline_iso: str
     on_timeout: str
     reminded: bool = False
+    due: bool = True  # live threads are read every REPLY_CHECK_MINUTES (set on the app)
+    me: list[str] = []  # the user's email and name: their own messages are not replies
+
+
+class EmailTriggerOut(BaseModel):
+    id: int
+    query: str  # Gmail search
+    baseline: bool  # first check: only remember what exists
+
+
+class EmailsFoundIn(BaseModel):
+    emails: list[dict[str, Any]] = []  # {"id", "from", "subject", "text"}
+    error: str = ""
+
+
+class TakeNotificationsIn(BaseModel):
+    channel: Literal["mac", "chat"]
+
+
+class NotificationOut(BaseModel):
+    id: int
+    title: str
+    body: str = ""
+    url: str = ""
+
+
+class TakeNotificationsOut(BaseModel):
+    items: list[NotificationOut] = []
+    chat_space: str = ""
 
 
 class ReplyIn(BaseModel):
     text: str = ""
     sender: str = ""
     timed_out: bool = False
+    remind: bool = False
 
 
 class ReportIn(BaseModel):

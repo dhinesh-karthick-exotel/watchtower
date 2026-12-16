@@ -1,6 +1,7 @@
 """Create demo users, accounts, tool defaults and the first demo task.
 
-    python -m app.seed            # uses DATABASE_URL, or the local SQLite file
+    python -m app.seed            # demo users + examples; uses DATABASE_URL, or the local SQLite file
+    python -m app.seed examples   # only the example tasks/workflows/library, for the first admin of a real database
 Passwords come from SEED_PASSWORD (default "changeme") - change them before hosting.
 """
 import os
@@ -52,7 +53,16 @@ def seed(Session, password: str = "changeme"):
 
 
 if __name__ == "__main__":
+    import sys
+    from app.db import add_missing_columns
+    from app.examples import install
     engine = make_engine()
     Base.metadata.create_all(engine)
-    seed(make_sessionmaker(engine), os.environ.get("SEED_PASSWORD", "changeme"))
-    print("Seeded users:", ", ".join(e for e, _, _ in USERS))
+    add_missing_columns(engine)
+    Session = make_sessionmaker(engine)
+    if sys.argv[1:] != ["examples"]:
+        seed(Session, os.environ.get("SEED_PASSWORD", "changeme"))
+        print("Seeded users:", ", ".join(e for e, _, _ in USERS))
+    with Session() as db:
+        added = install(db)
+    print("Examples added:", ", ".join(added) if added else "none (already there)")

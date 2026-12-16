@@ -1,14 +1,14 @@
 {% extends "base.html" %}{% block body %}
-<h2>Knowledge: {{ c.name }}</h2>
-{% if message %}<p style="color:#b91c1c">{{ message }}</p>{% endif %}
+<div class="head"><h1>Knowledge: {{ c.name }}</h1></div>
+{% if message %}<p class="err">{{ message }}</p>{% endif %}
 <div class="card">
   <h3>Sources</h3>
   <table>
     <tr><th>Source</th><th>Type</th><th>Last updated</th><th>Pieces</th><th></th></tr>
     {% for s in sources %}
     <tr><td>{% if s.kind == "url" %}<a href="{{ s.uri }}" target="_blank" rel="noopener">{{ s.title }}</a>{% else %}{{ s.title }}{% endif %}
-          {% if s.error %}<br><span style="color:#b91c1c">{{ s.error }}</span>{% endif %}</td>
-        <td>{{ s.kind }}</td><td>{{ s.fetched_at.strftime("%d %b %Y %H:%M") }}</td><td>{{ counts[s.id] }}</td>
+          {% if s.error %}<br><span class="err">{{ s.error }}</span>{% endif %}</td>
+        <td>{{ s.kind }}</td><td>{{ (s.fetched_at | lt("%d %b %Y %H:%M")) }}</td><td>{{ counts[s.id] }}</td>
         <td>{% if s.kind == "url" %}<form method="post" action="/knowledge/sources/{{ s.id }}/refresh"><button>Refresh</button></form>{% endif %}</td></tr>
     {% else %}<tr><td colspan="5" class="muted">Nothing yet.</td></tr>{% endfor %}
   </table>

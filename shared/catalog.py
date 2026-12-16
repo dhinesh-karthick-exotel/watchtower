@@ -45,6 +45,9 @@ TOOLS: list[ToolInfo] = [
              account_field="account"),
     ToolInfo("platform.get_account_health", READ, "Internal platform", "Support tickets and health signals.",
              account_field="account"),
+    ToolInfo("platform.risk_score", READ, "Internal platform",
+             "Churn risk score 0-100 for an account, computed in code from usage drop, overdue invoices, P1 tickets "
+             "and contact changes, with the reasons and weights.", account_field="account"),
     # --- Gmail ---
     _c("gmail.search_threads", READ, "Gmail", "Search Gmail threads.", GMAIL, "search_threads"),
     _c("gmail.get_thread", READ, "Gmail", "Read a Gmail thread.", GMAIL, "get_thread"),

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block body %}
-<h2>{{ "Edit workflow" if wf else "New workflow" }}</h2>
-{% if error %}<div class="card waiting">{{ error }}</div>{% endif %}
+<div class="head"><h1>{{ "Edit workflow" if wf else "New workflow" }}</h1></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
 <form method="post" action="/workflows/save" id="wf-form">
   <input type="hidden" name="workflow_id" value="{{ wf.id if wf else '' }}">
   <input type="hidden" name="steps_json" id="steps_json">
@@ -21,9 +21,15 @@
     <button type="button" data-add="approval">Approval</button>
     <button type="button" data-add="wait">Wait</button>
   </div>
-  <p><button>Save workflow</button> <a href="/workflows">Cancel</a></p>
+  <p><button class="pri">Save workflow</button> <a href="/workflows">Cancel</a></p>
 </form>
 
+{% if wf %}
+<form method="post" action="/library/publish" class="card row">
+  <input type="hidden" name="kind" value="workflow"><input type="hidden" name="source_id" value="{{ wf.id }}">
+  <span style="flex:1"><b>Share in the library</b><br><span class="mut sm">Everyone can see and copy a frozen snapshot. Your knowledge and runs stay private. Publishing again updates it.</span></span>
+  <button>Publish to library</button></form>
+{% endif %}
 <script>
 const TASKS = {{ tasks_json | safe }}, TOOLS = {{ tools_json | safe }}, OPS = {{ ops_json | safe }};
 let steps = {{ steps_json | safe }};

@@ -225,6 +225,31 @@ async def m_sf_update(a):
     return _outbox("sf_updates", a)
 
 
+# Visible, fixed weights: the same inputs always give the same score (no AI involved).
+RISK_WEIGHTS = {"usage_drop": 40, "overdue_invoices": 25, "p1_tickets": 20, "contact_changes": 15}
+
+
+async def risk_score(a: dict):
+    acc = a["account"]
+    usage, cons, health = SAMPLE_USAGE.get(acc), SAMPLE_CONSUMPTION.get(acc), SAMPLE_HEALTH.get(acc)
+    if not (usage and cons and health):
+        return {"note": "no data"}
+    drop = max(0, -usage["change_pct"])
+    parts = {
+        "usage_drop": (min(drop / 50, 1.0), f"usage {usage['change_pct']:+d}% over 8 weeks"),
+        "overdue_invoices": (min(cons["days_overdue"] / 60, 1.0) if cons["invoices_overdue"] else 0.0,
+                             f"{cons['invoices_overdue']} invoice(s) overdue, {cons['days_overdue']} days"),
+        "p1_tickets": (min(health["p1_tickets"], 2) / 2, f"{health['p1_tickets']} open P1 ticket(s)"),
+        "contact_changes": (min(health["contact_changes_90d"], 2) / 2,
+                            f"{health['contact_changes_90d']} key contact change(s) in 90 days"),
+    }
+    reasons = [{"signal": k, "weight": RISK_WEIGHTS[k], "points": round(f * RISK_WEIGHTS[k]), "why": why}
+               for k, (f, why) in parts.items()]
+    score = sum(r["points"] for r in reasons)
+    return {"account": acc, "score": score, "level": "high" if score >= 50 else "medium" if score >= 25 else "low",
+            "reasons": reasons, "weights": RISK_WEIGHTS}
+
+
 # ---------------- implementations by catalog id ----------------
 
 EMAIL = obj({"to": S, "subject": S, "body": S})
@@ -248,6 +273,7 @@ IMPLS: dict[str, Impl] = {
     "platform.get_usage_trend": Impl(ACCOUNT, _bind(sample, SAMPLE_USAGE), _bind(sample, SAMPLE_USAGE)),
     "platform.get_consumption": Impl(ACCOUNT, _bind(sample, SAMPLE_CONSUMPTION), _bind(sample, SAMPLE_CONSUMPTION)),
     "platform.get_account_health": Impl(ACCOUNT, _bind(sample, SAMPLE_HEALTH), _bind(sample, SAMPLE_HEALTH)),
+    "platform.risk_score": Impl(ACCOUNT, risk_score, risk_score),
     # Connector mocks. Live mode uses the user's real claude.ai connector instead.
     "gmail.search_threads": Impl(obj({"query": S}), m_gmail_search),
     "gmail.get_thread": Impl(obj({"thread": S}), m_thread),
@@ -261,10 +287,13 @@ IMPLS: dict[str, Impl] = {
     "jira.add_comment": Impl(obj({"issue": S, "comment": S}), _bind(m_outbox, "jira")),
     # Engine helpers: schemas only, the engine runs them.
     "wait_for_reply": Impl(obj({
-        "thread": {"type": "string", "description": "Thread or space id returned when you sent the message"},
+        "thread": {"type": "string", "description": "Where you asked: the Chat thread name returned when you sent "
+                   "the message (spaces/.../threads/...), or the Gmail thread id"},
+        "channel": {"type": "string", "enum": ["chat", "gmail"], "description": "Default chat"},
         "asked": {"type": "string", "description": "Name of the person you asked"},
         "deadline_hours": N,
-        "on_timeout": {"type": "string", "enum": ["remind", "continue", "stop"]}})),
+        "on_timeout": {"type": "string", "enum": ["remind", "continue", "stop"]}},
+        ["thread", "asked", "deadline_hours", "on_timeout"])),
     "knowledge.search": Impl(obj({"query": S})),
     "update_summary": Impl(obj({"facts": {"type": "array", "items": S}, "open": {"type": "array", "items": S}})),
 }

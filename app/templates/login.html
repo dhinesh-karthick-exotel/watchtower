@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <div class="card" style="max-width:360px;margin:60px auto">
   <h2>Sign in</h2>
-  {% if error %}<p style="color:#b91c1c">{{ error }}</p>{% endif %}
+  {% if error %}<p class="err">{{ error }}</p>{% endif %}
   <form method="post" action="/login">
     <input type="hidden" name="next" value="{{ next or '' }}">
     <p><input name="email" placeholder="Email" style="width:95%"></p>

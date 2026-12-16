@@ -69,6 +69,21 @@ class AppClient:
     async def reply(self, run_id: int, r: P.ReplyIn):
         await self._post(f"/runner/v1/runs/{run_id}/reply", r)
 
+    async def wait_checked(self, run_id: int):
+        await self._post(f"/runner/v1/runs/{run_id}/wait-checked")
+
+    async def email_triggers(self) -> list[P.EmailTriggerOut]:
+        r = await self.http.get("/runner/v1/email-triggers")
+        r.raise_for_status()
+        return [P.EmailTriggerOut(**t) for t in r.json()]
+
+    async def emails_found(self, trigger_id: int, found: P.EmailsFoundIn):
+        await self._post(f"/runner/v1/email-triggers/{trigger_id}/found", found)
+
+    async def take_notifications(self, channel: str) -> P.TakeNotificationsOut:
+        r = await self._post("/runner/v1/notifications/take", P.TakeNotificationsIn(channel=channel))
+        return P.TakeNotificationsOut(**r.json())
+
     async def control(self, run_id: int) -> P.ControlOut:
         r = await self.http.get(f"/runner/v1/runs/{run_id}/control")
         r.raise_for_status()

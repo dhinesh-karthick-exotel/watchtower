@@ -1,0 +1,90 @@
+{% extends "base.html" %}{% from "_macros.html" import icon, pill %}{% block body %}
+<div class="head"><div><h1>Triggers</h1><div class="sub">Start a task or workflow on a schedule, when a matching email arrives, or when another system calls a link.</div></div></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
+{% if secret %}<div class="ok"><b>Webhook link (shown once, copy it now):</b><br>
+  <code style="user-select:all">{{ base }}/hooks/{{ secret }}</code><br>
+  <span class="sm">POST JSON to it, e.g. <code>curl -X POST -H 'Content-Type: application/json' -d '{"account":"Acme"}' {{ base }}/hooks/…</code>.
+  Fields become <code>{{ "{{webhook.field}}" }}</code>. Anyone with the link can start it: keep it secret, or get a new link below.</span></div>{% endif %}
+
+<div class="lst">
+{% for t in rows %}
+  <div style="flex-wrap:wrap">{{ icon("triggers" if t.kind == "schedule" else "mail" if t.kind == "email" else "runs") }}
+    <span style="flex:1;min-width:260px"><b>{{ t.name }}</b> <span class="mut">→ {{ names[t.id] }}</span><br>
+      <span class="mut sm">{{ describe(t) }}{% if t.each_account %} · for each of my accounts{% endif %}
+      {% if t.kind == "schedule" and t.enabled and t.next_at %} · next {{ (t.next_at | lt("%d %b %H:%M")) }}{% endif %}
+      {% if t.kind == "email" %} · {{ "checked " ~ (t.last_checked_at | lt("%H:%M")) if t.last_checked_at else "not checked yet (your laptop checks every " ~ email_minutes ~ " min)" }}{% if t.last_checked_at and not t.baseline_done %}{% endif %}{% endif %}
+      · started {{ t.fired_count }}</span>
+      {% if t.last_error %}<br><span class="sm" style="color:var(--red)">{{ t.last_error }}</span>{% endif %}
+      {% if recent[t.id] %}<br><span class="sm">{% for link, label, st in recent[t.id][:3] %}<a href="{{ link }}">{{ label }}</a> {{ pill(st) }} {% endfor %}</span>{% endif %}</span>
+    {% if not t.enabled %}<span class="pill p-gry">Paused</span>{% endif %}
+    <a href="/triggers?edit={{ t.id }}">Edit</a>
+    {% if t.kind != "email" %}<form method="post" action="/triggers/{{ t.id }}/run-now"><button>Run now</button></form>{% endif %}
+    {% if t.kind == "webhook" %}<form method="post" action="/triggers/{{ t.id }}/new-link"><button>New link</button></form>{% endif %}
+    <form method="post" action="/triggers/{{ t.id }}/toggle"><button>{{ "Pause" if t.enabled else "Resume" }}</button></form>
+    <form method="post" action="/triggers/{{ t.id }}/delete" onsubmit="return confirm('Delete this trigger?')"><button class="danger">Delete</button></form>
+  </div>
+{% else %}<div class="empty">No triggers yet.</div>{% endfor %}
+</div>
+
+<form method="post" action="/triggers/save" class="card" id="tf">
+  <h3>{{ "Edit trigger" if edit else "New trigger" }}</h3>
+  {% if edit %}<input type="hidden" name="trigger_id" value="{{ edit.id }}">{% endif %}
+  <div class="fields">
+    <label class="fld"><span>Start</span><select name="target" id="target" required><option value="">Choose a task or workflow…</option></select></label>
+    <label class="fld"><span>Name</span><input name="name" value="{{ form.name or '' }}" placeholder="e.g. Morning health check"></label>
+    <label class="fld"><span>When</span><select name="kind" id="kind">
+      <option value="schedule">On a schedule</option><option value="email">When a new email arrives</option><option value="webhook">When another system calls a link</option></select></label>
+    <div id="k-schedule" class="fields">
+      <label class="fld"><span>How often</span><span class="row" style="padding:0;color:inherit">
+        <select name="every" id="every">{% for v, t in [("weekdays","Every weekday"),("daily","Every day"),("weekly","Every week"),("hours","Every few hours")] %}
+          <option value="{{ v }}" {% if form.every == v %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+        <select name="weekday" id="weekday">{% for d in weekdays %}<option value="{{ loop.index0 }}" {% if form.weekday | string == loop.index0 | string %}selected{% endif %}>{{ d }}</option>{% endfor %}</select>
+        <span id="at" class="inl">at <input name="time" value="{{ form.time or '09:00' }}" size="5"> <span class="mut sm">{{ tz }}</span></span>
+        <span id="hrs" class="inl">every <input name="hours" value="{{ form.hours or 4 }}" size="3"> hours</span></span></label>
+    </div>
+    <div id="k-email" class="fields">
+      <label class="fld"><span>From</span><input name="from" value="{{ form.from or '' }}" placeholder="a person, or a domain like acme.com"></label>
+      <label class="fld"><span>Subject has</span><input name="subject" value="{{ form.subject or '' }}" placeholder="words in the subject (optional)"></label>
+      <p class="mut sm" style="margin:0 0 0 120px">Your laptop checks Gmail every {{ email_minutes }} min. The first check only notes what is already in your inbox; only newer emails start runs.
+        Use <code>{{ "{{email.text}}" }}</code>, <code>{{ "{{email.subject}}" }}</code>, <code>{{ "{{email.from}}" }}</code> and <code>{{ "{{email.account}}" }}</code> in the inputs below.</p>
+    </div>
+    <div id="k-webhook"><p class="mut sm" style="margin:0 0 0 120px">You get a secret link after saving. Use <code>{{ "{{webhook.<field>}}" }}</code> in the inputs below.</p></div>
+    <div id="inputs" class="fields"></div>
+  </div>
+  <p><button class="pri">{{ "Save" if edit else "Create trigger" }}</button>{% if edit %} <a href="/triggers">Cancel</a>{% endif %}</p>
+</form>
+
+<script>
+const targets = {{ targets_json | safe }};
+const accounts = {{ accounts | tojson }};
+const form = {{ form | tojson }};
+const sel = document.getElementById("target");
+for (const t of targets) { const o = new Option(t.kind + ": " + t.name, t.key); sel.add(o); }
+if (form.target) sel.value = form.target;
+const kind = document.getElementById("kind"); if (form.kind) kind.value = form.kind;
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function render() {
+  for (const k of ["schedule", "email", "webhook"]) document.getElementById("k-" + k).style.display = kind.value === k ? "" : "none";
+  const every = document.getElementById("every").value;
+  document.getElementById("weekday").style.display = every === "weekly" ? "" : "none";
+  document.getElementById("at").style.display = every === "hours" ? "none" : "";
+  document.getElementById("hrs").style.display = every === "hours" ? "" : "none";
+  const t = targets.find(x => x.key === sel.value);
+  const box = document.getElementById("inputs"); box.innerHTML = "";
+  for (const f of (t ? t.fields : [])) {
+    const val = form["in_" + f] ?? (kind.value === "email" && f === "account" ? "{{ '{{email.account}}' }}" : "");
+    let html = `<label class="fld"><span>${esc(f)}</span><span style="padding:0;color:inherit">`;
+    if (f === "account") {
+      html += `<input name="in_account" value="${esc(val)}" list="acc" placeholder="an account, or {{ '{{email.account}}' }}" style="width:60%">
+        <label class="sm"><input type="checkbox" name="each_account" value="1" ${form.each_account ? "checked" : ""}> for each of my accounts</label>`;
+    } else {
+      html += `<input name="in_${esc(f)}" value="${esc(val)}" style="width:100%">`;
+    }
+    box.insertAdjacentHTML("beforeend", html + "</span></label>");
+  }
+}
+document.body.insertAdjacentHTML("beforeend", `<datalist id="acc">${accounts.map(a => `<option value="${esc(a)}">`).join("")}</datalist>`);
+for (const el of [sel, kind, document.getElementById("every")]) el.addEventListener("change", render);
+render();
+</script>
+{% endblock %}

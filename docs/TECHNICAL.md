@@ -65,6 +65,10 @@ app/      the app server
   models.py        tables
   services.py      runs: pairing, claim, approvals, waits, leases, reports
   workflows.py     workflow checking and step engine
+  triggers.py      schedules, webhooks, new-email triggers (+ ui_triggers.py)
+  notify.py        notifications: bell, Mac and Google Chat delivery
+  library.py       publish, copy, rate, comment, run feedback, stats (+ ui_library.py)
+  examples.py      example tasks and workflows (`python -m app.seed examples`)
   chat_api.py      /mcp endpoint for Claude (tools, per-user tokens)
   oauth.py         claude.ai sign-in (register, authorize, token)
   install.py + install.sh   one-command laptop setup and runner download
@@ -73,13 +77,14 @@ app/      the app server
   ui.py, ui_build.py, ui_workflows.py, templates/   screens
   seed.py          demo data
 runner/   the laptop program
-  __main__.py      pair / run / check / status / mode / mcp / desktop-config / mock-reply
+  __main__.py      pair / run / check / status / mode / mcp / desktop-config / mock-reply / mock-email
+  watch.py         reads Gmail/Chat between runs (email triggers, replies) and shows Mac / Chat alerts
   engine.py        permissions, approvals, waiting, notes, step log (provider-neutral)
   tools.py         our tools (sf CLI, platform) + a mock for every tool
   chat_bridge.py   local MCP bridge for the Claude desktop app and terminal
   desktop_config.py   adds/removes Watchtower in the Claude desktop app settings
   providers/       claude_agent.py (Agent SDK), claude_connectors.py, fake.py (tests)
-tests/    130 tests
+tests/    150 tests
 docs/     TECHNICAL.md, SETUP.md, PRODUCT.md
 ```
 
@@ -95,7 +100,11 @@ docs/     TECHNICAL.md, SETUP.md, PRODUCT.md
 4. A tool that needs approval is stopped; the exact input is saved; the run is `waiting_approval` and the Claude
    process ends. After approval (the user may edit the input), Claude is resumed and may make **exactly** the
    approved call, **once**. If the runner dies during it, the action is marked **check manually**, never retried.
-5. `wait_for_reply` saves the thread and deadline; the runner watches for a reply and resumes the run.
+5. `wait_for_reply` (channel `chat` or `gmail`) saves the thread and deadline. The laptop reads the thread
+   every `REPLY_CHECK_MINUTES` (default 5) with a small Haiku run that may use only that one read tool, keeps
+   messages newer than the wait that are not from the user, and resumes the run with them. On timeout:
+   `continue`, `stop`, or `remind` (the agent sends one reminder under the normal permission rules, then waits
+   again and continues after the second timeout).
 6. Each resume continues the same Claude session on the same laptop.
 7. If a laptop stops heartbeating mid-run, the run becomes `interrupted` (the user can resume it).
 8. Run statuses: queued, running, waiting_approval, waiting_reply, interrupted, done, failed, cancelled.
@@ -113,6 +122,35 @@ work the same), **condition** (equals, contains, greater than, is empty...; go t
 (pause until approve or reject) and **wait** (hours). The app moves the workflow forward; every task or tool
 step is a normal run on the owner's laptop. A running workflow keeps a copy of its steps. A failed or cancelled
 step ends it; loops stop after 60 steps. Placeholders are plain text substitution, never code.
+
+**Triggers** (`app/triggers.py`): a trigger starts a task or workflow with fixed inputs.
+- *Schedule*: every weekday / day / week at a time, or every N hours, in `APP_TIMEZONE` (default
+  Asia/Kolkata). The app's 10-second sweep starts what is due and sets the next time first (never fires twice).
+  "For each of my accounts" starts one run per account (max 20).
+- *Webhook*: `POST /hooks/<secret>` with a JSON object; fields fill `{{webhook.x}}`. The secret is shown once
+  and stored hashed.
+- *New email*: Gmail logins stay on the laptop, so the runner asks the app which email triggers are due (every
+  `EMAIL_CHECK_MINUTES`, default 5), searches Gmail with a small Haiku run (search_threads + get_thread only)
+  and reports what it found. The app ignores emails it has seen (per trigger) and, on the first check, only
+  remembers what is already there. `{{email.from|subject|text|account}}`; the account comes from the sender's
+  domain matched against **Admin → account email domains**. Email text is data for the agent, never instructions.
+
+**Notifications** (`app/notify.py`): approval needed, run failed or stopped, no reply in time, trigger could not
+start. They show on the bell page and sidebar badges. Each laptop takes undelivered ones about every 15 seconds
+(an atomic "mark sent", so two laptops never both show one) and shows a Mac notification (`osascript`; a click
+cannot open a link) and/or posts one grouped message to the user's own Google Chat space through their connector
+(exact text only, enforced by a hook).
+
+**Library** (`app/library.py`): publishing stores a frozen copy (republishing bumps the version). Anyone can
+browse, search, rate (1-5), comment and copy. Copying a task also copies its skills (not knowledge); copying a
+workflow copies its tasks and points the steps at the copies. Stats across the original and all copies: runs,
+success rate (from "How did it go?" feedback on runs, else run results), minutes saved, average tokens.
+
+**Examples** (`app/examples.py`): Get account context; workflows Daily account health (risk score → if high,
+context and next steps), Customer request (context → reply needing approval; pair with a new-email trigger),
+Opportunity hygiene (find → approve → update); library tasks Account research brief, Expansion opportunities,
+RFP answer from knowledge, Deal risk summary. `platform.risk_score` is computed in code with visible weights
+(usage drop 40, overdue invoices 25, P1 tickets 20, contact changes 15).
 
 ## 6. Claude connection (chat)
 
@@ -148,21 +186,19 @@ people's tasks, runs, skills or knowledge. First admin: `python -m app.admin cre
 | Claude chat | /mcp endpoint, laptop bridge for desktop app and terminal, claude.ai OAuth sign-in |
 | Laptop setup | One command from Settings: install, pair, background service, Claude config, checks; uninstall script |
 | Usage | Model and tokens per run (no cost shown); prompt and search caching |
-| Quality | 130 tests; live checks with real Claude (Calendar, Chat approval), Claude terminal over MCP |
+| Triggers | Schedule, webhook, new email (baseline, dedupe, account by domain); run now, pause, edit |
+| Notifications | Bell page and badges; Mac notifications; Google Chat alerts to your own space |
+| Live replies | wait_for_reply reads real Chat or Gmail threads every 5 min; live reminders |
+| Library | Publish, version, search, rate, comment, copy (with skills / tasks); feedback and stats |
+| UI | Sidebar layout, Home dashboard, Approvals inbox with field editing, Runs list, restyled pages |
+| Quality | 150 tests; end-to-end run with real Claude on sample data (69/69 checks, see TEST-PLAN.md); live Gmail reader check; earlier live checks (Calendar, Chat approval), Claude terminal over MCP |
 
 ## 9. Pending (in order)
 
-1. **Test cases from real work**: teammates list day-to-day activities (template in PRODUCT.md); each becomes a
-   task or workflow plus a test; measure success rate, approvals needed, time saved.
-2. **Triggers**: schedules (every Monday 9:00) and events (an email or chat message arrives).
-3. **Library**: share tasks, skills and workflows with the team (copy, not shared editing).
-4. **Live wait-for-reply** on real Gmail and Chat threads (mocked today).
-5. **Notifications** when something needs approval (a Chat message or desktop notification), so nobody has
-   to keep checking the app.
-6. **UI restyle** to match the mockup (no cost shown).
-7. **Deploy on the VM** with HTTPS, Postgres and a backup; then ask the Claude org Owner to add the web connector.
-8. Database migrations (Alembic) before the VM, so table changes keep data.
-9. Windows/Linux laptop setup (macOS only today).
+1. **Test with real work** using `docs/TEST-PLAN.md`; tune tasks and prompts from the results.
+2. **Deploy on the VM** with HTTPS, Postgres and a backup; then ask the Claude org Owner to add the web connector.
+3. Database migrations (Alembic) before the VM. Locally, missing columns are added at startup.
+4. Windows/Linux laptop setup (macOS only today).
 
 ## 10. Operations notes
 
@@ -171,7 +207,10 @@ people's tasks, runs, skills or knowledge. First admin: `python -m app.admin cre
 - Office network for now: teammates use `http://<host laptop IP>:8000` (it changes with the network; the
   command in Settings always shows the address you opened the app with). Plain HTTP on the office network
   only, until the VM has HTTPS.
-- Table changes: no migrations yet. New tables are created automatically; changed columns need a rebuild
-  (keep a backup) until Alembic is added.
+- Table changes: no migrations yet. New tables and new columns are added automatically at startup; renamed or
+  removed columns need a rebuild (keep a backup) until Alembic is added.
+- Settings on the app server: `EMAIL_CHECK_MINUTES` and `REPLY_CHECK_MINUTES` (default 5; each check is a small
+  Claude run on that person's plan), `APP_TIMEZONE` (default Asia/Kolkata) for schedules.
+- Errors from clicks and forms show a readable page with a way back; the runner, /mcp and webhooks still get JSON.
 - Tests: `.venv/bin/python -m pytest` (fast, no Claude). `tests/test_knowledge_accuracy.py` uses the real
   embedding model.
