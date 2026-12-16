@@ -11,7 +11,7 @@ from app.auth import hash_password
 from app.db import Base, make_engine, make_sessionmaker
 from app.models import Account, Task, ToolDefault, User
 
-USERS = [("asha@example.com", "Asha", ["Acme Corp", "Globex"]),
+USERS = [("asha@example.com", "Asha", ["Acme Corp", "Globex"]),  # demo admin
          ("ravi@example.com", "Ravi", ["Initech"])]
 
 # Anything not listed defaults to "approval" (READ tools still run without asking).
@@ -42,7 +42,7 @@ def seed(Session, password: str = "changeme"):
         for email, name, accounts in USERS:
             if db.scalar(select(User).where(User.email == email)):
                 continue
-            u = User(email=email, name=name, password_hash=hash_password(password))
+            u = User(email=email, name=name, password_hash=hash_password(password), is_admin=(email == USERS[0][0]))
             db.add(u)
             db.flush()
             db.add_all([Account(user_id=u.id, name=a) for a in accounts])

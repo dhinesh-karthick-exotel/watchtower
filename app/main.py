@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import FastAPI
 
-from app import runner_api, ui, ui_build
+from app import admin, chat_api, install, oauth, runner_api, ui, ui_build, ui_workflows, workflows
 from app.db import Base, make_engine, make_sessionmaker
 from app.services import sweep_leases
 
@@ -17,10 +17,11 @@ def create_app(database_url: str | None = None, start_scheduler: bool = True, fe
     @asynccontextmanager
     async def lifespan(app):
         scheduler = None
-        if start_scheduler:  # marks runs whose runner stopped heartbeating as "interrupted"
+        if start_scheduler:  # marks runs whose runner stopped heartbeating as "interrupted"; wakes workflow waits
             def sweep():
                 with Session() as db:
                     sweep_leases(db)
+                    workflows.tick(db)
             scheduler = BackgroundScheduler()
             scheduler.add_job(sweep, "interval", seconds=10)
             scheduler.start()
@@ -34,4 +35,9 @@ def create_app(database_url: str | None = None, start_scheduler: bool = True, fe
     app.include_router(runner_api.router)
     app.include_router(ui.router)
     app.include_router(ui_build.router)
+    app.include_router(admin.router)
+    app.include_router(ui_workflows.router)
+    app.include_router(chat_api.router)
+    app.include_router(oauth.router)
+    app.include_router(install.router)
     return app

@@ -1,5 +1,6 @@
 """`python -m runner check`: tests each connection and prints what is missing. Never prints secrets."""
 import asyncio
+import json
 import shutil
 
 import httpx
@@ -17,13 +18,39 @@ async def _cmd(*args, timeout=30) -> tuple[bool, str]:
         return False, [type(e).__name__]
 
 
+def claude_cli() -> str:
+    """Claude Code on PATH, or the copy that comes with the Claude Agent SDK."""
+    found = shutil.which("claude")
+    if found:
+        return found
+    import claude_agent_sdk
+    from pathlib import Path
+    return str(Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude")
+
+
+async def claude_signed_in() -> tuple[bool, str]:
+    try:
+        p = await asyncio.create_subprocess_exec(claude_cli(), "auth", "status", stdout=asyncio.subprocess.PIPE,
+                                                 stderr=asyncio.subprocess.PIPE)
+        out, _ = await asyncio.wait_for(p.communicate(), 30)
+        status = json.loads(out or b"{}")
+    except (FileNotFoundError, asyncio.TimeoutError, ValueError) as e:
+        return False, f"could not run Claude Code ({type(e).__name__})"
+    if status.get("loggedIn"):
+        return True, f"signed in ({status.get('authMethod', 'claude login')})"  # never print the email
+    return False, f"not signed in: run {claude_cli()} auth login"
+
+
 async def check_all(cfg: Config) -> bool:
     results = []
 
     try:
         check_auth_mode(cfg.auth_mode)
-        ok, _ = await _cmd("claude", "--version")
-        results.append(("Claude", ok, f"AUTH_MODE={cfg.auth_mode}" + ("" if ok else "; install Claude Code and log in")))
+        if cfg.auth_mode == "api_key":
+            ok, detail = True, "AUTH_MODE=api_key"
+        else:
+            ok, detail = await claude_signed_in()
+        results.append(("Claude", ok, detail))
     except ConfigError as e:
         results.append(("Claude", False, str(e)))
 

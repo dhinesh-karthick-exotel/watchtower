@@ -22,7 +22,7 @@
 <div class="card"><table>
   <tr><th>#</th><th>Task</th><th>Status</th><th></th></tr>
   {% for r in runs %}
-  <tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ task_names.get(r.task_id) }}</td>
+  <tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ task_names[r.id] }}{% if r.workflow_run_id %} <a class="muted" href="/workflow-runs/{{ r.workflow_run_id }}">workflow #{{ r.workflow_run_id }}</a>{% endif %}</td>
       <td><span class="status">{{ r.status }}</span></td>
       <td class="waiting">{{ labels[r.id] }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">No runs yet.</td></tr>{% endfor %}

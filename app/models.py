@@ -1,4 +1,4 @@
-"""Tables. Workflows, triggers and library tables come in later slices."""
+"""Tables. Triggers and library tables come in later slices."""
 from datetime import datetime
 
 from sqlalchemy import LargeBinary, JSON, Float, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -13,6 +13,8 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(200), unique=True)
     name: Mapped[str] = mapped_column(String(100))
     password_hash: Mapped[str] = mapped_column(String(200))
+    is_admin: Mapped[bool] = mapped_column(default=False)  # manages users, accounts and tool access; not their runs
+    active: Mapped[bool] = mapped_column(default=True)  # inactive users can't log in and their runners are refused
 
 
 class UserSession(Base):  # browser login sessions
@@ -85,7 +87,12 @@ class Run(Base):
     __tablename__ = "runs"
     id: Mapped[int] = mapped_column(primary_key=True)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
-    task_id: Mapped[int] = mapped_column(ForeignKey("tasks.id"))
+    task_id: Mapped[int | None] = mapped_column(ForeignKey("tasks.id"), default=None)  # None for a workflow tool step
+    # Set when the run is one step of a workflow run.
+    workflow_run_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_runs.id"), default=None, index=True)
+    step_id: Mapped[str | None] = mapped_column(String(20), default=None)
+    # Workflow step settings: {"tools": [...]} narrows the task's tools; {"tool_step": {...}} is a one-tool run.
+    spec: Mapped[dict | None] = mapped_column(JSON, default=None)
     runner_id: Mapped[int | None] = mapped_column(ForeignKey("runners.id"), default=None)
     status: Mapped[str] = mapped_column(String(20), default="queued")
     input: Mapped[dict] = mapped_column(JSON, default=dict)
@@ -191,3 +198,69 @@ class KnowledgeChunk(Base):
     page: Mapped[int | None] = mapped_column(Integer, nullable=True)  # PDF page, for citations
     text: Mapped[str] = mapped_column(Text)
     embedding: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)  # meaning vector
+
+
+class Workflow(Base):
+    """Steps run in order: task, tool, condition, approval, wait. See app/workflows.py."""
+    __tablename__ = "workflows"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    input_fields: Mapped[list] = mapped_column(JSON, default=list)
+    steps: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class WorkflowRun(Base):
+    __tablename__ = "workflow_runs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    workflow_id: Mapped[int] = mapped_column(ForeignKey("workflows.id"))
+    steps: Mapped[list] = mapped_column(JSON, default=list)  # copy taken at start, so later edits don't change it
+    input: Mapped[dict] = mapped_column(JSON, default=dict)
+    # running / waiting_step / waiting_approval / waiting_time / done / failed / rejected / cancelled
+    status: Mapped[str] = mapped_column(String(20), default="running")
+    current: Mapped[str | None] = mapped_column(String(20), default=None)  # step id
+    results: Mapped[dict] = mapped_column(JSON, default=dict)  # step id -> {status, output, run_id, ...}
+    executed: Mapped[int] = mapped_column(Integer, default=0)  # steps started, to stop endless loops
+    resume_at: Mapped[datetime | None] = mapped_column(default=None)
+    error: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    finished_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class ApiToken(Base):
+    """A token Claude uses to reach the app for one user: from a paired laptop (desktop app and terminal)
+    or from claude.ai sign-in (OAuth). Only the hash is stored."""
+    __tablename__ = "api_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    kind: Mapped[str] = mapped_column(String(20))  # laptop / access / refresh
+    name: Mapped[str] = mapped_column(String(200), default="")
+    runner_id: Mapped[int | None] = mapped_column(ForeignKey("runners.id"), default=None)  # revoked with the runner
+    client_id: Mapped[str | None] = mapped_column(String(64), default=None)  # OAuth client
+    expires_at: Mapped[datetime | None] = mapped_column(default=None)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    last_used_at: Mapped[datetime | None] = mapped_column(default=None)
+    revoked_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class OAuthClient(Base):  # registered by claude.ai (dynamic client registration)
+    __tablename__ = "oauth_clients"
+    client_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200), default="")
+    redirect_uris: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class OAuthCode(Base):  # one-time sign-in code, PKCE protected, 5 minutes
+    __tablename__ = "oauth_codes"
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    client_id: Mapped[str] = mapped_column(String(64))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    redirect_uri: Mapped[str] = mapped_column(String(1000))
+    code_challenge: Mapped[str] = mapped_column(String(200))
+    expires_at: Mapped[datetime]
+    used_at: Mapped[datetime | None] = mapped_column(default=None)

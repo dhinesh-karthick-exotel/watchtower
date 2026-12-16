@@ -16,7 +16,7 @@
   .muted { color: #6b7280; font-size: 13px; }
 </style></head>
 <body>
-{% if user %}<nav><a href="/">Tasks &amp; runs</a><a href="/skills">Skills</a><a href="/knowledge">Knowledge</a><a href="/settings">Settings</a>
+{% if user %}<nav><a href="/">Tasks &amp; runs</a><a href="/workflows">Workflows</a><a href="/skills">Skills</a><a href="/knowledge">Knowledge</a><a href="/settings">Settings</a>{% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}
 <a href="/logout" style="float:right">{{ user.name }} · log out</a></nav>{% endif %}
 <main>{% block body %}{% endblock %}</main>
 </body></html>

@@ -1,0 +1,31 @@
+{% extends "base.html" %}{% block body %}
+<h2>Admin · Users</h2>
+{% if error %}<div class="card waiting">{{ error }}</div>{% endif %}
+<div class="card">
+  <p class="muted">You manage who can sign in, which accounts each person works on and which tools they may use.
+  Each person's tasks, runs, skills and knowledge stay private to them.</p>
+  <table>
+    <tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Laptop</th><th>Accounts</th><th></th></tr>
+    {% for u in users %}
+    <tr><td>{{ u.name }}</td><td>{{ u.email }}</td>
+      <td>{% if u.is_admin %}<span class="status">admin</span>{% else %}user{% endif %}</td>
+      <td>{% if u.active %}active{% else %}<span class="muted">off</span>{% endif %}</td>
+      <td>{% if online[u.id] %}online{% else %}<span class="muted">offline</span>{% endif %}</td>
+      <td class="muted">{{ accounts[u.id] | join(", ") }}</td>
+      <td><a href="/admin/users/{{ u.id }}">Manage</a></td></tr>
+    {% endfor %}
+  </table>
+  <p class="muted">{{ active }} of {{ max_users }} active users.</p>
+</div>
+<div class="card">
+  <h3>Add a user</h3>
+  <form method="post" action="/admin/users">
+    <input name="name" placeholder="Name" required>
+    <input name="email" type="email" placeholder="Email" required>
+    <input name="password" type="password" placeholder="First password ({{ min_password }}+ characters)" required minlength="{{ min_password }}">
+    <label><input type="checkbox" name="is_admin" value="1"> admin</label>
+    <button>Add user</button>
+  </form>
+  <p class="muted">Share the first password with them privately. You can reset it later.</p>
+</div>
+{% endblock %}

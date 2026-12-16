@@ -26,7 +26,7 @@ def check_password(password: str, stored: str) -> bool:
 
 def login(db: Session, email: str, password: str) -> str | None:
     user = db.scalar(select(User).where(User.email == email.strip().lower()))
-    if not user or not check_password(password, user.password_hash):
+    if not user or not user.active or not check_password(password, user.password_hash):
         return None
     token = secrets.token_urlsafe(32)
     db.add(UserSession(token_hash=hash_secret(token), user_id=user.id))
@@ -37,6 +37,7 @@ def login(db: Session, email: str, password: str) -> str | None:
 def current_user(request: Request, db: Session) -> User:
     token = request.cookies.get(COOKIE)
     s = db.get(UserSession, hash_secret(token)) if token else None
-    if not s:
+    user = db.get(User, s.user_id) if s else None
+    if not user or not user.active:
         raise HTTPException(303, headers={"Location": "/login"})
-    return db.get(User, s.user_id)
+    return user

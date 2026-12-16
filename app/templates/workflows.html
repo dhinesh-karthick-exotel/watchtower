@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block body %}
+<h2>My workflows <a href="/workflows/new" style="font-size:15px">+ New workflow</a></h2>
+{% if error %}<div class="card waiting">{{ error }}</div>{% endif %}
+{% for w in workflows %}
+<div class="card">
+  <b>{{ w.name }}</b> <span class="muted">{{ w.steps | length }} steps</span> <a href="/workflows/{{ w.id }}/edit">Edit</a>
+  {% if w.description %}<p class="muted">{{ w.description }}</p>{% endif %}
+  <p class="muted">{% for s in w.steps %}{{ loop.index }}. {{ s.name }} <i>({{ s.type }})</i>{% if not loop.last %} → {% endif %}{% endfor %}</p>
+  <form method="post" action="/workflows/{{ w.id }}/start">
+    {% for f in w.input_fields %}
+      {% if f == "account" %}
+        <select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
+      {% else %}<input name="in_{{ f }}" placeholder="{{ f }}" size="40">{% endif %}
+    {% endfor %}
+    <button>Start</button>
+  </form>
+</div>
+{% else %}<p class="muted">No workflows yet. A workflow chains your tasks, single tool calls, conditions, approvals and waits.</p>{% endfor %}
+
+<h2>Workflow runs</h2>
+<div class="card"><table>
+  <tr><th>#</th><th>Workflow</th><th>Status</th><th>Now at</th></tr>
+  {% for r in wruns %}
+  <tr><td><a href="/workflow-runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ names.get(r.workflow_id, "(deleted)") }}</td>
+      <td><span class="status">{{ r.status }}</span></td><td class="muted">{{ r.current or "" }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No workflow runs yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

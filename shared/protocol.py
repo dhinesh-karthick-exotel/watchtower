@@ -18,6 +18,7 @@ class PairIn(BaseModel):
 class PairOut(BaseModel):
     token: str
     user_name: str
+    chat_token: str = ""  # for Claude on this laptop (desktop app, terminal) to use the app as this user
 
 
 class HeartbeatIn(BaseModel):

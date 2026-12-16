@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block body %}
+<div class="card" style="max-width:520px;margin:40px auto">
+  <h2>Connect Claude to Watchtower?</h2>
+  <p><b>{{ client.name }}</b> ({{ host }}) wants to use Watchtower as <b>{{ user.name }}</b>.</p>
+  <p>It will be able to list your tasks and workflows, start them, follow your runs, add notes and cancel runs.
+     It can <b>not</b> approve actions: approvals stay in this app.</p>
+  <p class="muted">You can disconnect it any time in Settings.</p>
+  <form method="post" action="/oauth/authorize">
+    {% for k, v in f.items() %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+    <button name="decision" value="allow">Allow</button>
+    <button name="decision" value="deny">Cancel</button>
+  </form>
+</div>
+{% endblock %}

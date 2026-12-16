@@ -1,0 +1,56 @@
+{% extends "base.html" %}{% block body %}
+<p><a href="/admin">← All users</a></p>
+<h2>{{ target.name }} <span class="muted">{{ target.email }}</span></h2>
+{% if error %}<div class="card waiting">{{ error }}</div>{% endif %}
+<div class="card">
+  <h3>Access</h3>
+  <table>
+    <tr><td>Role</td><td>{% if target.is_admin %}admin{% else %}user{% endif %}</td>
+      <td><form method="post" action="/admin/users/{{ target.id }}/admin">
+        <input type="hidden" name="flag" value="{{ '0' if target.is_admin else '1' }}">
+        <button>{{ 'Remove admin' if target.is_admin else 'Make admin' }}</button></form></td></tr>
+    <tr><td>Status</td><td>{% if target.active %}active{% else %}off (can't sign in, laptop refused){% endif %}</td>
+      <td><form method="post" action="/admin/users/{{ target.id }}/active">
+        <input type="hidden" name="flag" value="{{ '0' if target.active else '1' }}">
+        <button>{{ 'Turn off' if target.active else 'Turn on' }}</button></form></td></tr>
+    <tr><td>Password</td><td class="muted">Resetting signs them out everywhere.</td>
+      <td><form method="post" action="/admin/users/{{ target.id }}/password">
+        <input name="password" type="password" placeholder="New password" required minlength="{{ min_password }}">
+        <button>Reset</button></form></td></tr>
+  </table>
+</div>
+<div class="card">
+  <h3>Accounts they work on</h3>
+  <p class="muted">They can only start runs for these accounts.</p>
+  <table>
+    {% for a in accounts %}
+    <tr><td>{{ a.name }}</td><td><form method="post" action="/admin/users/{{ target.id }}/accounts/{{ a.id }}/remove"><button>Remove</button></form></td></tr>
+    {% else %}<tr><td class="muted">No accounts yet.</td></tr>{% endfor %}
+  </table>
+  <form method="post" action="/admin/users/{{ target.id }}/accounts"><input name="name" placeholder="Account name" required><button>Add</button></form>
+</div>
+<div class="card">
+  <h3>Tool access</h3>
+  <p class="muted">The loosest level this person's tasks may use. A task can make it stricter, never looser.
+  Customer email and Salesforce changes always need approval, whatever is set here.</p>
+  <table>
+  {% for t, level in defaults %}
+  <tr><td><code>{{ t.id }}</code> <span class="status">{{ t.kind }}</span></td><td class="muted">{{ t.group }}</td>
+  <td><form method="post" action="/admin/users/{{ target.id }}/tools">
+    <input type="hidden" name="tool" value="{{ t.id }}">
+    <select name="level" onchange="this.form.submit()">{% for l in levels %}<option {% if l == level %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  </form></td></tr>
+  {% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h3>Laptop runners</h3>
+  <table>
+    {% for r in runners %}
+    <tr><td>{{ r.name }}</td>
+      <td>{% if r.revoked_at %}revoked{% elif online(r) %}online{% else %}offline{% endif %}</td>
+      <td>{% if not r.revoked_at %}<form method="post" action="/admin/users/{{ target.id }}/runners/{{ r.id }}/revoke"><button>Revoke</button></form>{% endif %}</td></tr>
+    {% else %}<tr><td class="muted">No runner paired yet. They pair one from their own Settings page.</td></tr>{% endfor %}
+  </table>
+</div>
+{% endblock %}

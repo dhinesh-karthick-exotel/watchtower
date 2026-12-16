@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app import knowledge
 from app.db import utcnow  # noqa: F401 (also used by the screens)
-from app.models import (Account, Action, KnowledgeCollection, Note, PairingCode, Run, Runner, RunStep, Skill, Task,
+from app.models import (Account, Action, ApiToken, KnowledgeCollection, Note, PairingCode, Run, Runner, RunStep, Skill, Task,
                         ToolDefault, User)
 from shared import protocol as P
 from shared.catalog import BY_ID
@@ -38,15 +38,20 @@ def pair(db: Session, code: str, runner_name: str) -> P.PairOut:
     if not pc or pc.used_at or pc.expires_at < utcnow():
         raise HTTPException(400, "Pairing code is invalid or expired")
     pc.used_at = utcnow()
-    token = secrets.token_urlsafe(32)
-    db.add(Runner(user_id=pc.user_id, name=runner_name, token_hash=hash_secret(token)))
+    token, chat_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    runner = Runner(user_id=pc.user_id, name=runner_name, token_hash=hash_secret(token))
+    db.add(runner)
+    db.flush()
+    # A second, separate token lets Claude on this laptop (desktop app, terminal) use the app as this user.
+    db.add(ApiToken(user_id=pc.user_id, token_hash=hash_secret(chat_token), kind="laptop",
+                    name=f"Claude on {runner_name}", runner_id=runner.id))
     db.commit()
-    return P.PairOut(token=token, user_name=db.get(User, pc.user_id).name)
+    return P.PairOut(token=token, user_name=db.get(User, pc.user_id).name, chat_token=chat_token)
 
 
 def runner_from_token(db: Session, token: str) -> Runner:
     r = db.scalar(select(Runner).where(Runner.token_hash == hash_secret(token)))
-    if not r or r.revoked_at:
+    if not r or r.revoked_at or not db.get(User, r.user_id).active:
         raise HTTPException(401, "Runner token is invalid or revoked")
     return r
 
@@ -55,7 +60,14 @@ def revoke_runner(db: Session, user: User, runner_id: int):
     r = db.get(Runner, runner_id)
     if not r or r.user_id != user.id:
         raise HTTPException(404)
+    revoke_runner_row(db, r)
+
+
+def revoke_runner_row(db: Session, r: Runner):
+    """Revoke a runner and the Claude token that came with it."""
     r.revoked_at = utcnow()
+    for t in db.scalars(select(ApiToken).where(ApiToken.runner_id == r.id, ApiToken.revoked_at.is_(None))):
+        t.revoked_at = utcnow()
     db.commit()
 
 
@@ -145,8 +157,26 @@ def claim(db: Session, runner: Runner) -> P.ClaimOut | None:
     return None
 
 
+def run_task(db: Session, run: Run) -> Task:
+    """The task a run follows. A workflow tool step has no saved task: it gets a one-tool task."""
+    if run.task_id:
+        return db.get(Task, run.task_id)
+    from app.workflows import tool_step_task
+    return tool_step_task((run.spec or {})["tool_step"])
+
+
+def run_title(db: Session, run: Run) -> str:
+    return run_task(db, run).name
+
+
+def run_tool_levels(db: Session, run: Run, task: Task) -> dict[str, str]:
+    levels = tool_levels_for(db, run.owner_id, task)
+    narrow = (run.spec or {}).get("tools")
+    return {t: lvl for t, lvl in levels.items() if t in narrow} if narrow else levels
+
+
 def build_bundle(db: Session, run: Run) -> P.ClaimOut:
-    task = db.get(Task, run.task_id)
+    task = run_task(db, run)
     notes = take_notes(db, run)
     return P.ClaimOut(
         run_id=run.id, input=run.input, session_id=run.session_id,
@@ -155,7 +185,7 @@ def build_bundle(db: Session, run: Run) -> P.ClaimOut:
                         done_when=task.done_when, provider=task.provider, model=task.model,
                         max_turns=task.max_turns, max_budget_usd=task.max_budget_usd,
                         skills=[sk.as_markdown() for sk in own_skills(db, run.owner_id, task.skill_ids)]),
-        tool_levels=tool_levels_for(db, run.owner_id, task),
+        tool_levels=run_tool_levels(db, run, task),
         has_knowledge=bool(own_collection_ids(db, run.owner_id, task.knowledge_ids)),
         accounts=user_accounts(db, run.owner_id),
         resume=P.Resume(**(run.resume or {"kind": "start"})),
@@ -207,6 +237,13 @@ def report(db: Session, run: Run, r: P.ReportIn):
         run.finished_at = utcnow()
     db.commit()
     app_step(db, run, "status", {"status": run.status, "error": run.error})
+    _workflow_step_ended(db, run)
+
+
+def _workflow_step_ended(db: Session, run: Run):
+    if run.workflow_run_id and run.status in ("done", "failed", "cancelled"):
+        from app.workflows import on_run_finished
+        on_run_finished(db, run)
 
 
 def control(db: Session, run: Run) -> P.ControlOut:
@@ -219,6 +256,7 @@ def cancel_run(db: Session, user: User, run: Run):
     run.status, run.finished_at = "cancelled", utcnow()
     db.commit()
     app_step(db, run, "status", {"status": "cancelled"}, approved_by=user.name)
+    _workflow_step_ended(db, run)
 
 
 def add_note(db: Session, user: User, run: Run, text: str):
@@ -430,7 +468,7 @@ def save_task(db: Session, user: User, task: Task | None, f: dict) -> Task:
 
 def knowledge_for_run(db: Session, runner: Runner, run_id: int, query: str) -> list[P.KnowledgeHit]:
     run = runner_run(db, runner, run_id)
-    task = db.get(Task, run.task_id)
+    task = run_task(db, run)
     ids = own_collection_ids(db, run.owner_id, task.knowledge_ids)
     hits = knowledge.search(db, run.owner_id, ids, query)
     return [P.KnowledgeHit(**h) for h in hits]

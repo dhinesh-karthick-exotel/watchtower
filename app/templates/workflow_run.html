@@ -1,0 +1,40 @@
+{% extends "base.html" %}{% block body %}
+<p><a href="/workflows">← Workflows</a></p>
+<h2>Workflow run #{{ wr.id }} · {{ wf.name }} <span class="status">{{ wr.status }}</span></h2>
+{% if wr.error %}<div class="card waiting">{{ wr.error }}</div>{% endif %}
+<div class="card">
+  <b>Input</b> <span class="muted">{% for k, v in wr.input.items() %}{{ k }}: {{ v }}{% if not loop.last %} · {% endif %}{% endfor %}</span>
+  {% if wr.status not in ("done", "failed", "rejected", "cancelled") %}
+  <form method="post" action="/workflow-runs/{{ wr.id }}/cancel" style="display:inline;float:right"><button>Cancel workflow</button></form>
+  {% endif %}
+</div>
+{% for s in wr.steps %}
+{% set res = wr.results.get(s.id) %}
+<div class="card" {% if wr.current == s.id %}style="border-color:#6366f1"{% endif %}>
+  <b>{{ loop.index }}. {{ s.name }}</b> <span class="muted">{{ s.id }} · {{ s.type }}
+  {% if s.type == "task" %}· {{ task_names.get(s.task_id, "task") }}{% if s.tools %} · only {{ s.tools | join(", ") }}{% endif %}
+  {% elif s.type == "tool" %}· {{ s.tool }}{% elif s.type == "wait" %}· {{ s.hours }} h{% endif %}</span>
+  {% if res %}<span class="status" style="float:right">{{ res.status }}</span>{% else %}<span class="muted" style="float:right">not reached</span>{% endif %}
+  {% if res %}
+    {% if res.run_id %}{% set r = runs.get(res.run_id) %}
+      <p><a href="/runs/{{ res.run_id }}">Run #{{ res.run_id }}</a>
+      {% if r %}<span class="status">{{ r.status }}</span> <span class="waiting">{{ labels[res.run_id] }}</span>
+      {% if r.status == "waiting_approval" %}<a href="/runs/{{ res.run_id }}">Review the action →</a>{% endif %}{% endif %}</p>
+    {% endif %}
+    {% if s.type == "condition" %}<p class="muted">{{ s.left }} <b>{{ s.op }}</b> {{ s.right }} → {{ res.output }}</p>{% endif %}
+    {% if s.type == "wait" and res.until %}<p class="muted">Until {{ res.until[:16] }} UTC</p>{% endif %}
+    {% if s.type == "approval" %}
+      <pre>{{ res.message }}</pre>
+      {% if res.decided_by %}<p class="muted">{{ res.status }} by {{ res.decided_by }}{% if res.output %}: {{ res.output }}{% endif %}</p>{% endif %}
+      {% if wr.status == "waiting_approval" and wr.current == s.id %}
+      <form method="post" action="/workflow-runs/{{ wr.id }}/decide">
+        <input name="comment" placeholder="Comment (optional)" size="50">
+        <button name="decision" value="approve">Approve</button>
+        <button name="decision" value="reject">Reject</button>
+      </form>{% endif %}
+    {% elif res.output and s.type in ("task", "tool") %}<pre>{{ text(res.output) }}</pre>{% endif %}
+  {% endif %}
+</div>
+{% endfor %}
+{% if wr.status in ("running", "waiting_step", "waiting_time") %}<script>setTimeout(() => location.reload(), 4000)</script>{% endif %}
+{% endblock %}

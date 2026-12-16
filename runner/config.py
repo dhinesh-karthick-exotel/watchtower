@@ -26,6 +26,7 @@ def data_dir() -> Path:
 class Config:
     app_url: str = "http://localhost:8000"
     token: str = ""
+    chat_token: str = ""  # lets Claude on this laptop use the app as this user (runner/chat_bridge.py)
     runner_name: str = ""
     auth_mode: str = "claude_login"
     mock_tools: bool = True
@@ -45,7 +46,7 @@ def load() -> Config:
 def save(cfg: Config):
     path = data_dir() / "config.json"
     path.write_text(json.dumps(cfg.__dict__, indent=2))
-    path.chmod(0o600)  # the runner token lives here; never log it
+    path.chmod(0o600)  # the runner and Claude tokens live here; never log them
 
 
 def check_auth_mode(auth_mode: str, env=os.environ):

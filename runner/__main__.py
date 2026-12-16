@@ -1,8 +1,12 @@
 """Runner command line.
 
-    python -m runner pair <CODE>           pair this laptop with the app (once)
+    python -m runner pair <CODE> [--app URL]   pair this laptop with the app (once)
     python -m runner run                   start the runner (polls every 3 seconds)
     python -m runner check                 check Claude, sf, Jira, Google and app connections
+    python -m runner status                is this laptop paired? (exit code 0 = yes)
+    python -m runner mode live|mock        live systems, or mock tools with sample data
+    python -m runner mcp                   used by Claude (desktop app, terminal) to reach Watchtower
+    python -m runner desktop-config add|remove   add/remove Watchtower in the Claude desktop app
     python -m runner mock-reply <thread> <text> [--from NAME]   reply in a mock Chat thread (demo)
 """
 import argparse
@@ -36,11 +40,13 @@ def build_providers(cfg: config.Config, connectors: dict) -> dict:
     return {"claude": ClaudeAgentRunner(cfg.auth_mode, connectors)}
 
 
-async def pair(code: str):
+async def pair(code: str, app_url: str = ""):
     cfg = config.load()
+    if app_url:
+        cfg.app_url = app_url.rstrip("/")
     client = AppClient(cfg.app_url)
     out = await client.pair(code, platform.node())
-    cfg.token, cfg.runner_name = out.token, platform.node()
+    cfg.token, cfg.chat_token, cfg.runner_name = out.token, out.chat_token, platform.node()
     config.save(cfg)
     print(f"Paired with {cfg.app_url} as {out.user_name}'s runner.")
 
@@ -91,16 +97,37 @@ async def run():
 def main():
     p = argparse.ArgumentParser(prog="python -m runner")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("pair").add_argument("code")
+    pp = sub.add_parser("pair")
+    pp.add_argument("code")
+    pp.add_argument("--app", default="", help="the app's address, e.g. http://10.0.0.5:8000")
     sub.add_parser("run")
     sub.add_parser("check")
+    sub.add_parser("status")
+    sub.add_parser("mode").add_argument("mode", choices=["live", "mock"])
+    sub.add_parser("mcp")
+    sub.add_parser("desktop-config").add_argument("action", choices=["add", "remove"])
     mr = sub.add_parser("mock-reply")
     mr.add_argument("thread")
     mr.add_argument("text")
     mr.add_argument("--from", dest="sender", default="Colleague")
     a = p.parse_args()
     if a.cmd == "pair":
-        asyncio.run(pair(a.code))
+        asyncio.run(pair(a.code, a.app))
+    elif a.cmd == "status":
+        cfg = config.load()
+        print(f"Paired with {cfg.app_url}" if cfg.token else "Not paired")
+        sys.exit(0 if cfg.token else 1)
+    elif a.cmd == "mode":
+        cfg = config.load()
+        cfg.mock_tools = a.mode == "mock"
+        config.save(cfg)
+        print(f"Tools: {a.mode}")
+    elif a.cmd == "mcp":
+        from runner.chat_bridge import serve
+        serve()
+    elif a.cmd == "desktop-config":
+        from runner import desktop_config
+        desktop_config.add(sys.executable) if a.action == "add" else desktop_config.remove()
     elif a.cmd == "run":
         try:
             asyncio.run(run())

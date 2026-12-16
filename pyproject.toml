@@ -24,4 +24,4 @@ build-backend = "setuptools.build_meta"
 include = ["app*", "runner*", "shared*"]
 
 [tool.setuptools.package-data]
-app = ["templates/*.html"]
+app = ["templates/*.html", "install.sh"]

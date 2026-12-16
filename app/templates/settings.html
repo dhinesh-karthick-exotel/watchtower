@@ -1,10 +1,16 @@
 {% extends "base.html" %}{% block body %}
 <h2>Settings</h2>
 <div class="card">
-  <h3>Pair a runner</h3>
-  {% if code %}<p>Enter this code in the runner within 10 minutes: <b style="font-size:22px">{{ code }}</b></p>
-  <pre>python -m runner pair {{ code }}</pre>{% endif %}
-  <form method="post" action="/settings/pair"><button>Create pairing code</button></form>
+  <h3>Set up this laptop</h3>
+  <p class="muted">One command installs the runner, pairs this laptop with your account, keeps it running in the
+  background and adds Watchtower to Claude (desktop app and terminal). No admin password needed.</p>
+  {% if code %}
+  <p>Open the Terminal app and paste this (valid for 10 minutes, works once):</p>
+  <pre style="font-size:14px">curl -fsSL {{ base }}/install.sh | bash -s -- {{ code }}</pre>
+  <p class="muted">Add <code>--mock</code> at the end to try it with sample data instead of your live systems.
+  Already installed? <code>~/.watchtower/venv/bin/python -m runner pair {{ code }} --app {{ base }}</code> only re-pairs.</p>
+  {% endif %}
+  <form method="post" action="/settings/pair"><button>{{ "Get a new command" if code else "Get my setup command" }}</button></form>
   <table>
     <tr><th>Runner</th><th>Status</th><th>Tools</th><th></th></tr>
     {% for r in runners %}
@@ -16,21 +22,34 @@
   </table>
 </div>
 <div class="card">
-  <h3>Default permission per tool</h3>
-  <p class="muted">A task can make these stricter, never looser. Customer email and Salesforce changes always need approval.</p>
+  <h3>Claude connections</h3>
+  <p class="muted">Where Claude can use Watchtower as you. Approvals always stay in this app.</p>
+  <table>
+    {% for t in connections %}
+    <tr><td>{{ t.name }}</td><td class="muted">{{ "laptop (desktop app, terminal)" if t.kind == "laptop" else "claude.ai sign-in" }}</td>
+      <td class="muted">{% if t.last_used_at %}last used {{ t.last_used_at.strftime("%d %b %H:%M") }} UTC{% endif %}</td>
+      <td><form method="post" action="/settings/connections/{{ t.id }}/revoke"><button>Disconnect</button></form></td></tr>
+    {% else %}<tr><td class="muted">None yet. Run the setup command above on your laptop.</td></tr>{% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h3>Tool access</h3>
+  <p class="muted">A task can make these stricter, never looser. Customer email and Salesforce changes always need approval.
+  {% if not user.is_admin %}Set by your admin.{% endif %}</p>
   <table>
   {% for t, level in defaults %}
   <tr><td><code>{{ t.id }}</code> <span class="status">{{ t.kind }}</span></td><td class="muted">{{ t.group }}</td>
-  <td><form method="post" action="/settings/tools">
+  <td>{% if user.is_admin %}<form method="post" action="/settings/tools">
     <input type="hidden" name="tool" value="{{ t.id }}">
     <select name="level" onchange="this.form.submit()">{% for l in levels %}<option {% if l == level %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
-  </form></td></tr>
+  </form>{% else %}{{ level }}{% endif %}</td></tr>
   {% endfor %}
   </table>
 </div>
 <div class="card">
   <h3>My accounts</h3>
   <ul>{% for a in accounts %}<li>{{ a.name }}</li>{% endfor %}</ul>
-  <form method="post" action="/settings/accounts"><input name="name" placeholder="Account name"><button>Add</button></form>
+  {% if user.is_admin %}<form method="post" action="/settings/accounts"><input name="name" placeholder="Account name"><button>Add</button></form>
+  {% else %}<p class="muted">Ask your admin to add or remove accounts.</p>{% endif %}
 </div>
 {% endblock %}
