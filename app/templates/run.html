@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% block body %}
+<h2>Run #{{ run.id }} · {{ task.name }}</h2>
+<div class="card">
+  <span class="muted">Input:</span> <code>{{ run.input | tojson }}</code>
+  <div style="margin-top:8px">
+    <form method="post" action="/runs/{{ run.id }}/note" style="display:inline">
+      <input name="text" placeholder="Add a note for the agent" size="50"><button>Add note</button></form>
+    {% if run.status == "interrupted" %}
+    <form method="post" action="/runs/{{ run.id }}/resume" style="display:inline"><button>Resume</button></form>{% endif %}
+    {% if run.status not in ("done", "failed", "cancelled") %}
+    <form method="post" action="/runs/{{ run.id }}/cancel" style="display:inline"><button>Cancel run</button></form>{% endif %}
+  </div>
+</div>
+
+{% for a in actions if a.status == "pending" %}
+<div class="card" style="border-color:#f59e0b">
+  <b>Approval needed: {{ a.tool }}</b>
+  <p class="muted">This is exactly what will be sent or changed. You can edit it before approving.</p>
+  <form method="post" action="/actions/{{ a.id }}/decide">
+    <textarea name="payload" rows="8">{{ a.proposed_payload | pretty }}</textarea>
+    <input name="comment" placeholder="Comment (sent to the agent)" size="50">
+    <button name="decision" value="approve">Approve</button>
+    <button name="decision" value="reject">Reject</button>
+  </form>
+</div>
+{% endfor %}
+
+<div id="timeline">{% include "_timeline.html" %}</div>
+
+<script>
+  // Live timeline: refresh every 3 seconds. Reload the page when the status changes,
+  // unless you are typing in a form.
+  let status = "{{ run.status }}";
+  setInterval(async () => {
+    const r = await fetch("/runs/{{ run.id }}/timeline");
+    if (!r.ok) return;
+    const html = await r.text();
+    const box = document.getElementById("timeline");
+    box.innerHTML = html;
+    const now = box.querySelector("[data-status]").dataset.status;
+    const typing = ["TEXTAREA", "INPUT"].includes(document.activeElement.tagName);
+    if (now !== status && !typing) location.reload();
+  }, 3000);
+</script>
+{% endblock %}

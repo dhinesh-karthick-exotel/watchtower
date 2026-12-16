@@ -1,0 +1,36 @@
+{% extends "base.html" %}{% block body %}
+<h2>Settings</h2>
+<div class="card">
+  <h3>Pair a runner</h3>
+  {% if code %}<p>Enter this code in the runner within 10 minutes: <b style="font-size:22px">{{ code }}</b></p>
+  <pre>python -m runner pair {{ code }}</pre>{% endif %}
+  <form method="post" action="/settings/pair"><button>Create pairing code</button></form>
+  <table>
+    <tr><th>Runner</th><th>Status</th><th>Tools</th><th></th></tr>
+    {% for r in runners %}
+    <tr><td>{{ r.name }}</td>
+      <td>{% if r.revoked_at %}revoked{% elif online[r.id] %}online{% else %}offline{% endif %}</td>
+      <td class="muted">{{ r.tool_status | tojson }}</td>
+      <td>{% if not r.revoked_at %}<form method="post" action="/settings/runners/{{ r.id }}/revoke"><button>Revoke</button></form>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h3>Default permission per tool</h3>
+  <p class="muted">A task can make these stricter, never looser. Customer email and Salesforce changes always need approval.</p>
+  <table>
+  {% for t, level in defaults %}
+  <tr><td><code>{{ t.id }}</code> <span class="status">{{ t.kind }}</span></td><td class="muted">{{ t.group }}</td>
+  <td><form method="post" action="/settings/tools">
+    <input type="hidden" name="tool" value="{{ t.id }}">
+    <select name="level" onchange="this.form.submit()">{% for l in levels %}<option {% if l == level %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+  </form></td></tr>
+  {% endfor %}
+  </table>
+</div>
+<div class="card">
+  <h3>My accounts</h3>
+  <ul>{% for a in accounts %}<li>{{ a.name }}</li>{% endfor %}</ul>
+  <form method="post" action="/settings/accounts"><input name="name" placeholder="Account name"><button>Add</button></form>
+</div>
+{% endblock %}

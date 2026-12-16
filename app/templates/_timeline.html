@@ -1,0 +1,22 @@
+<div class="card" data-status="{{ run.status }}">
+  <span class="status">{{ run.status }}</span>
+  {% if label %}<span class="waiting">{{ label }}</span>{% endif %}
+  <span class="muted">· cost ${{ "%.4f"|format(run.cost_usd) }} · tokens {{ run.tokens_in }} in / {{ run.tokens_out }} out</span>
+  {% if run.error %}<p style="color:#b91c1c">{{ run.error }}</p>{% endif %}
+  {% if run.output %}<h4>Result</h4><pre>{{ run.output.text if run.output.text is defined else (run.output | pretty) }}</pre>{% endif %}
+  {% if run.summary %}<h4>Running summary</h4><pre>{{ run.summary | pretty }}</pre>{% endif %}
+</div>
+<div class="card">
+  <h4>Timeline</h4>
+  {% for s in steps %}
+  <div class="step {{ s.kind }}">
+    <span class="muted">{{ s.created_at.strftime("%d %b %H:%M:%S") }} · {{ s.kind }}{% if s.tool %} · {{ s.tool }}{% endif %}
+      {% if s.ms %} · {{ s.ms }} ms{% endif %}{% if s.approved_by %} · by {{ s.approved_by }}{% endif %}{% if s.model %} · {{ s.model }}{% endif %}</span>
+    {% if s.input %}<pre>in: {{ s.input | pretty }}</pre>{% endif %}
+    {% if s.output %}<pre>{{ s.output if s.output is string else (s.output | pretty) }}</pre>{% endif %}
+  </div>
+  {% else %}<p class="muted">Nothing yet.</p>{% endfor %}
+  {% for a in actions if a.status != "pending" %}
+  <p class="muted">Action #{{ a.id }} {{ a.tool }}: <b>{{ a.status }}</b>{% if a.status == "check_manually" %} — the runner stopped while doing this. It was not retried; please check it by hand.{% endif %}</p>
+  {% endfor %}
+</div>

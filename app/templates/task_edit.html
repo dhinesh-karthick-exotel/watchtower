@@ -1,0 +1,62 @@
+{% extends "base.html" %}{% block body %}
+<h2>{{ "Edit task" if task else "New task" }}</h2>
+{% if error %}<p style="color:#b91c1c">{{ error }}</p>{% endif %}
+<form method="post" action="/tasks/save">
+  <input type="hidden" name="task_id" value="{{ task.id if task else '' }}">
+  <div class="card">
+    <p><b>Name</b><br><input name="name" size="60" value="{{ task.name if task else '' }}"></p>
+    <p><b>Mode</b>
+      <label><input type="radio" name="mode" value="agent" {% if not task or task.mode == "agent" %}checked{% endif %}> Agent: give it a goal, it decides the steps</label>
+      <label><input type="radio" name="mode" value="simple" {% if task and task.mode == "simple" %}checked{% endif %}> Simple: one clear job</label></p>
+    <p><b>Goal</b><br><textarea name="goal" rows="2">{{ task.goal if task else '' }}</textarea></p>
+    <p><b>Instructions</b><br><textarea name="instructions" rows="6">{{ task.instructions if task else '' }}</textarea></p>
+    <p><b>Input fields</b> <span class="muted">comma separated, e.g. account, request</span><br>
+      <input name="input_fields" size="60" value="{{ task.input_fields | join(', ') if task else 'account' }}"></p>
+    <p><b>Output format</b><br><textarea name="output_format" rows="2">{{ task.output_format if task else '' }}</textarea></p>
+    <p><b>Done when</b><br><input name="done_when" size="80" value="{{ task.done_when if task else '' }}"></p>
+  </div>
+
+  <div class="card">
+    <h3>Tools this task may use</h3>
+    <p class="muted">Only ticked tools are given to the agent. Leave the level on "my default" or pick a stricter one;
+      a task can never be looser than your default (Settings).</p>
+    {% for group, rows in groups.items() %}
+      <h4 style="margin-bottom:4px">{{ group }}</h4>
+      <table>
+      {% for r in rows %}
+        <tr>
+          <td style="width:38%"><label><input type="checkbox" name="tools" value="{{ r.info.id }}" {% if r.chosen %}checked{% endif %}>
+            <code>{{ r.info.id }}</code></label> <span class="status">{{ r.info.kind }}</span></td>
+          <td class="muted" style="width:32%">{{ r.info.description }}</td>
+          <td><select name="level_{{ r.info.id }}">
+                <option value="">my default ({{ r.default }})</option>
+                {% for l in levels %}{% if levels.index(l) <= levels.index(r.default) %}
+                <option {% if r.level == l %}selected{% endif %}>{{ l }}</option>{% endif %}{% endfor %}
+              </select></td>
+          <td class="muted">{% if r.available is none %}{{ r.reason }}{% elif r.available %}✓ {{ r.reason }}{% else %}<span style="color:#b45309">✗ {{ r.reason }}</span>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </table>
+    {% endfor %}
+  </div>
+
+  <div class="card">
+    <h3>Skills and knowledge</h3>
+    <p><b>Skills</b><br>{% for s in skills %}
+      <label><input type="checkbox" name="skills" value="{{ s.id }}" {% if task and s.id in task.skill_ids %}checked{% endif %}> {{ s.name }}</label><br>
+    {% else %}<span class="muted">No skills yet. <a href="/skills">Create one</a>.</span>{% endfor %}</p>
+    <p><b>Knowledge</b> <span class="muted">(also tick the knowledge.search tool above)</span><br>{% for c in collections %}
+      <label><input type="checkbox" name="knowledge" value="{{ c.id }}" {% if task and c.id in task.knowledge_ids %}checked{% endif %}> {{ c.name }}</label><br>
+    {% else %}<span class="muted">No collections yet. <a href="/knowledge">Add one</a>.</span>{% endfor %}</p>
+  </div>
+
+  <div class="card">
+    <h3>AI and limits</h3>
+    <p>Provider <select name="provider"><option value="claude" selected>Claude</option></select>
+       Model <input name="model" value="{{ task.model if task else 'claude-opus-5-5' }}" size="22">
+       Max turns <input name="max_turns" value="{{ task.max_turns if task else 30 }}" size="4">
+       Max budget (USD) <input name="max_budget_usd" value="{{ task.max_budget_usd if task else 2 }}" size="5"></p>
+  </div>
+  <button>Save task</button> <a href="/">Cancel</a>
+</form>
+{% endblock %}

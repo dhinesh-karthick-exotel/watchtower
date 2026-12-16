@@ -1,0 +1,27 @@
+[project]
+name = "csm-engine"
+version = "0.1.0"
+requires-python = ">=3.10"
+# Laptops (runner) install only these:
+dependencies = ["httpx", "pydantic", "claude-agent-sdk"]
+
+[project.optional-dependencies]
+# The app server (VM) installs:  pip install -e ".[app]"
+app = ["fastapi", "uvicorn", "sqlalchemy", "psycopg[binary]", "apscheduler", "jinja2", "python-multipart",
+       "pypdf", "python-docx", "fastembed"]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+markers = ["real_model: uses the real embedding model (downloads it once)"]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["app*", "runner*", "shared*"]
+
+[tool.setuptools.package-data]
+app = ["templates/*.html"]

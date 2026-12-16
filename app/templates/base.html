@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CSM Agent Engine</title>
+<style>
+  body { font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d2430; }
+  nav { background: #1d2430; padding: 10px 20px; } nav a { color: #fff; margin-right: 18px; text-decoration: none; }
+  main { max-width: 980px; margin: 20px auto; padding: 0 16px; }
+  .card { background: #fff; border: 1px solid #e1e4ea; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+  table { width: 100%; border-collapse: collapse; } td, th { text-align: left; padding: 6px; border-bottom: 1px solid #eee; }
+  .status { padding: 2px 8px; border-radius: 10px; background: #eef; font-size: 13px; }
+  .waiting { color: #b45309; font-weight: 600; }
+  pre { background: #f3f4f6; padding: 8px; border-radius: 6px; white-space: pre-wrap; font-size: 12px; margin: 4px 0; }
+  textarea { width: 100%; font-family: monospace; } input, select, button { padding: 5px 8px; margin: 2px; }
+  .step { border-left: 3px solid #cbd5e1; padding: 4px 10px; margin: 6px 0; }
+  .step.approval, .step.reply { border-color: #16a34a; } .step.status { border-color: #6366f1; }
+  .muted { color: #6b7280; font-size: 13px; }
+</style></head>
+<body>
+{% if user %}<nav><a href="/">Tasks &amp; runs</a><a href="/skills">Skills</a><a href="/knowledge">Knowledge</a><a href="/settings">Settings</a>
+<a href="/logout" style="float:right">{{ user.name }} · log out</a></nav>{% endif %}
+<main>{% block body %}{% endblock %}</main>
+</body></html>

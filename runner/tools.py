@@ -1,0 +1,311 @@
+"""How each catalog tool runs on this laptop.
+
+- Our own tools (Salesforce via the sf CLI, internal platform) run here, in code.
+- Connector tools (Gmail, Chat, Jira...) run through the user's claude.ai connectors in live mode,
+  so they have no code here, only a mock for MOCK_TOOLS=1.
+- Engine helpers (wait_for_reply, update_summary, knowledge.search) are handled by the engine.
+"""
+import asyncio
+import json
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Any, Awaitable, Callable
+
+from runner.config import data_dir
+from shared.catalog import BY_ID, ToolInfo
+
+
+class ToolError(Exception):
+    pass
+
+
+Fn = Callable[[dict], Awaitable[Any]]
+
+
+@dataclass
+class Impl:
+    schema: dict  # input schema for tools served by our own MCP server (own tools and mocks)
+    mock: Fn | None = None
+    real: Fn | None = None  # our own live code; None for connector tools
+
+
+def obj(props: dict, required: list[str] | None = None) -> dict:
+    return {"type": "object", "properties": props, "required": required if required is not None else list(props),
+            "additionalProperties": False}
+
+
+S, N = {"type": "string"}, {"type": "number"}
+ACCOUNT = obj({"account": S})
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def now_iso() -> str:
+    return utcnow().isoformat()
+
+
+# ---------------- sample / mock data ----------------
+
+MOCK_ACCOUNTS = {
+    "Acme Corp": {"Name": "Acme Corp", "Type": "Customer - Enterprise", "AnnualRevenue": 120000, "Owner": "Asha",
+                  "renewal_date": "2027-03-31"},
+    "Globex": {"Name": "Globex", "Type": "Customer - Growth", "AnnualRevenue": 40000, "Owner": "Asha",
+               "renewal_date": "2027-01-15"},
+    "Initech": {"Name": "Initech", "Type": "Customer - Starter", "AnnualRevenue": 9000, "Owner": "Ravi",
+                "renewal_date": "2026-12-31"},
+}
+MOCK_CONTACTS = {
+    "Acme Corp": [{"Name": "Dana Lee", "Title": "Ops lead", "Email": "dana@acme.example"}],
+    "Globex": [{"Name": "Sam Ortiz", "Title": "CTO", "Email": "sam@globex.example"}],
+    "Initech": [{"Name": "Bill L.", "Title": "Manager", "Email": "bill@initech.example"}],
+}
+MOCK_OPPS = {
+    "Acme Corp": [{"Id": "006ACME0000000001", "Name": "Acme expansion", "StageName": "Negotiation",
+                   "Amount": 30000, "CloseDate": "2026-12-20", "NextStep": "", "LastModifiedDate": "2026-10-01"}],
+    "Globex": [{"Id": "006GLBX0000000001", "Name": "Globex renewal", "StageName": "Proposal",
+                "Amount": 40000, "CloseDate": "2027-01-15", "NextStep": "Send quote", "LastModifiedDate": "2026-12-01"}],
+    "Initech": [],
+}
+SAMPLE_USAGE = {
+    "Acme Corp": {"last_8_weeks_calls": [910, 900, 880, 870, 620, 600, 590, 580], "change_pct": -36},
+    "Globex": {"last_8_weeks_calls": [300, 310, 305, 320, 330, 335, 340, 350], "change_pct": 17},
+    "Initech": {"last_8_weeks_calls": [50, 48, 45, 40, 38, 30, 25, 20], "change_pct": -60},
+}
+SAMPLE_CONSUMPTION = {
+    "Acme Corp": {"plan_units": 4000, "used_units_this_month": 2400, "invoices_overdue": 0, "days_overdue": 0},
+    "Globex": {"plan_units": 1200, "used_units_this_month": 1400, "invoices_overdue": 0, "days_overdue": 0},
+    "Initech": {"plan_units": 300, "used_units_this_month": 90, "invoices_overdue": 1, "days_overdue": 45},
+}
+SAMPLE_HEALTH = {
+    "Acme Corp": {"open_tickets": 2, "p1_tickets": 0, "contact_changes_90d": 0, "nps": 42},
+    "Globex": {"open_tickets": 0, "p1_tickets": 0, "contact_changes_90d": 0, "nps": 61},
+    "Initech": {"open_tickets": 5, "p1_tickets": 1, "contact_changes_90d": 1, "nps": 5},
+}
+
+
+def _store(name: str) -> dict:
+    p = data_dir() / name
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def _save(name: str, data: dict):
+    (data_dir() / name).write_text(json.dumps(data, indent=2))
+
+
+def mock_post(thread: str, sender: str, text: str):
+    """Add a message to a mock Chat/Gmail thread (also used by `python -m runner mock-reply`)."""
+    threads = _store("mock_threads.json")
+    threads.setdefault(thread, []).append({"from": sender, "text": text, "at": now_iso()})
+    _save("mock_threads.json", threads)
+
+
+def mock_read_thread(thread: str, since_iso: str, me: str = "me") -> list[dict]:
+    """Replies from others after my last message (so a quick reply sent before the wait started counts)."""
+    msgs = _store("mock_threads.json").get(thread, [])
+    start = min([since_iso] + [m["at"] for m in msgs if m["from"] == me][-1:])
+    return [m for m in msgs if m["at"] > start and m["from"] != me]
+
+
+def _outbox(kind: str, item: dict) -> dict:
+    box = _store("mock_outbox.json")
+    box.setdefault(kind, []).append({**item, "at": now_iso()})
+    _save("mock_outbox.json", box)
+    return {"ok": True, "count": len(box[kind])}
+
+
+async def m_chat_send(a):
+    thread = a.get("thread") or f"chat-{a['to'].split('@')[0]}-{utcnow().strftime('%H%M%S')}"
+    mock_post(thread, "me", a["text"])
+    return {"sent": True, "thread": thread}
+
+
+async def m_thread(a):
+    return _store("mock_threads.json").get(a["thread"], [])
+
+
+async def m_gmail_search(a):
+    return [{"thread": t, "last": m[-1]} for t, m in _store("mock_threads.json").items()
+            if a["query"].lower() in json.dumps(m).lower()][:10]
+
+
+async def m_outbox(kind, a):
+    return _outbox(kind, a)
+
+
+async def m_jira_search(a):
+    return [{"key": "SUP-101", "summary": "Acme Corp: webhook delivery delays", "status": "In Progress"}]
+
+
+async def sample(table: dict, a: dict):
+    return table.get(a["account"], {"note": "no data"})
+
+
+async def mock_list(table: dict, a: dict):
+    return table.get(a["account"], [])
+
+
+# ---------------- Salesforce over the sf CLI (live) ----------------
+
+SF_ID = re.compile(r"^[a-zA-Z0-9]{15,18}$")
+SF_UPDATE_FIELDS = {"StageName", "CloseDate", "Amount", "NextStep"}
+
+
+def soql_str(s: str) -> str:
+    return "'" + str(s).replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+async def run_sf(*args: str) -> dict:
+    org = os.environ.get("SF_TARGET_ORG")
+    cmd = ["sf", *args, "--json"] + (["--target-org", org] if org else [])
+    p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    out, _ = await asyncio.wait_for(p.communicate(), 60)
+    try:
+        data = json.loads(out or b"{}")
+    except json.JSONDecodeError:
+        data = {}
+    if p.returncode != 0 or data.get("status", 0) != 0:
+        raise ToolError(f"Salesforce error: {data.get('message') or data.get('name') or 'sf failed'}")
+    return data.get("result", {})
+
+
+async def sf_query(soql: str) -> list[dict]:
+    recs = (await run_sf("data", "query", "--query", soql)).get("records", [])
+    return [{k: v for k, v in r.items() if k != "attributes"} for r in recs]
+
+
+async def sf_get_account(a):
+    rows = await sf_query("SELECT Id, Name, Type, Industry, AnnualRevenue, Owner.Name FROM Account "
+                          f"WHERE Name = {soql_str(a['account'])} LIMIT 1")
+    if not rows:
+        raise ToolError(f"No Salesforce account named {a['account']}")
+    return rows[0]
+
+
+async def sf_list_opps(a):
+    return await sf_query("SELECT Id, Name, StageName, Amount, CloseDate, NextStep, LastModifiedDate FROM Opportunity "
+                          f"WHERE Account.Name = {soql_str(a['account'])} AND IsClosed = false LIMIT 50")
+
+
+async def sf_list_contacts(a):
+    return await sf_query("SELECT Name, Title, Email FROM Contact "
+                          f"WHERE Account.Name = {soql_str(a['account'])} LIMIT 50")
+
+
+def check_opp_update(a: dict):
+    if not SF_ID.match(str(a.get("opportunity_id", ""))):
+        raise ToolError("opportunity_id is not a Salesforce id")
+    fields = a.get("fields") or {}
+    if not fields or set(fields) - SF_UPDATE_FIELDS:
+        raise ToolError(f"Only these fields can be updated: {', '.join(sorted(SF_UPDATE_FIELDS))}")
+    for v in fields.values():
+        if "'" in str(v) or "\\" in str(v):
+            raise ToolError("Values cannot contain quotes or backslashes")
+
+
+async def sf_update_opp(a):
+    check_opp_update(a)
+    owned = await sf_query(f"SELECT Id FROM Opportunity WHERE Id = {soql_str(a['opportunity_id'])} "
+                           f"AND Account.Name = {soql_str(a['account'])}")
+    if not owned:
+        raise ToolError("That opportunity does not belong to this account")
+    values = " ".join(f"{k}='{v}'" for k, v in a["fields"].items())
+    await run_sf("data", "update", "record", "--sobject", "Opportunity", "--record-id", a["opportunity_id"],
+                 "--values", values)
+    return {"updated": a["opportunity_id"], "fields": a["fields"]}
+
+
+async def m_sf_update(a):
+    check_opp_update(a)
+    if a["opportunity_id"] not in [o["Id"] for o in MOCK_OPPS.get(a["account"], [])]:
+        raise ToolError("That opportunity does not belong to this account")
+    return _outbox("sf_updates", a)
+
+
+# ---------------- implementations by catalog id ----------------
+
+EMAIL = obj({"to": S, "subject": S, "body": S})
+OPP_UPDATE = obj({"account": S, "opportunity_id": S,
+                  "fields": {"type": "object",
+                             "description": "Any of StageName, CloseDate (YYYY-MM-DD), Amount, NextStep"}})
+
+
+def _bind(fn, table):
+    async def call(a):
+        return await fn(table, a)
+    return call
+
+
+IMPLS: dict[str, Impl] = {
+    "sf.get_account": Impl(ACCOUNT, _bind(sample, MOCK_ACCOUNTS), sf_get_account),
+    "sf.list_opportunities": Impl(ACCOUNT, _bind(mock_list, MOCK_OPPS), sf_list_opps),
+    "sf.list_contacts": Impl(ACCOUNT, _bind(mock_list, MOCK_CONTACTS), sf_list_contacts),
+    "sf.update_opportunity": Impl(OPP_UPDATE, m_sf_update, sf_update_opp),
+    # Sample data now, same interface later: identical in mock and live mode.
+    "platform.get_usage_trend": Impl(ACCOUNT, _bind(sample, SAMPLE_USAGE), _bind(sample, SAMPLE_USAGE)),
+    "platform.get_consumption": Impl(ACCOUNT, _bind(sample, SAMPLE_CONSUMPTION), _bind(sample, SAMPLE_CONSUMPTION)),
+    "platform.get_account_health": Impl(ACCOUNT, _bind(sample, SAMPLE_HEALTH), _bind(sample, SAMPLE_HEALTH)),
+    # Connector mocks. Live mode uses the user's real claude.ai connector instead.
+    "gmail.search_threads": Impl(obj({"query": S}), m_gmail_search),
+    "gmail.get_thread": Impl(obj({"thread": S}), m_thread),
+    "gmail.create_draft": Impl(EMAIL, _bind(m_outbox, "drafts")),
+    "gmail.send_message": Impl(EMAIL, _bind(m_outbox, "sent")),
+    "gmail.reply": Impl(obj({"thread": S, "body": S}), _bind(m_outbox, "sent")),
+    "chat.send_message": Impl(obj({"to": S, "text": S, "thread": S}, ["to", "text"]), m_chat_send),
+    "chat.list_messages": Impl(obj({"thread": S}), m_thread),
+    "jira.search_issues": Impl(obj({"jql": S}), m_jira_search),
+    "jira.create_issue": Impl(obj({"project": S, "summary": S, "description": S}), _bind(m_outbox, "jira")),
+    "jira.add_comment": Impl(obj({"issue": S, "comment": S}), _bind(m_outbox, "jira")),
+    # Engine helpers: schemas only, the engine runs them.
+    "wait_for_reply": Impl(obj({
+        "thread": {"type": "string", "description": "Thread or space id returned when you sent the message"},
+        "asked": {"type": "string", "description": "Name of the person you asked"},
+        "deadline_hours": N,
+        "on_timeout": {"type": "string", "enum": ["remind", "continue", "stop"]}})),
+    "knowledge.search": Impl(obj({"query": S})),
+    "update_summary": Impl(obj({"facts": {"type": "array", "items": S}, "open": {"type": "array", "items": S}})),
+}
+ENGINE_TOOLS = {"wait_for_reply", "knowledge.search", "update_summary"}
+
+
+def sdk_name(tool_id: str) -> str:
+    """Name on our own in-process MCP server (dots are not allowed in MCP tool names)."""
+    return tool_id.replace(".", "__")
+
+
+def is_external(info: ToolInfo, mock: bool) -> bool:
+    """True when the tool runs through a claude.ai connector, not our code."""
+    return info.connector is not None and not mock
+
+
+def availability(tool_id: str, mock: bool, connected: set[str]) -> tuple[bool, str]:
+    info, impl = BY_ID[tool_id], IMPLS.get(tool_id)
+    if tool_id in ENGINE_TOOLS:
+        return True, "built in"
+    if mock:
+        ok = impl is not None and impl.mock is not None
+        return ok, "mock" if ok else "no mock yet"
+    if info.connector:
+        ok = any(info.connector[0].lower() in name.lower() for name in connected)
+        return ok, "claude.ai connector" if ok else f"connect {info.connector[0]} in claude.ai"
+    ok = impl is not None and impl.real is not None
+    return ok, "live" if ok else "not built yet"
+
+
+def check_account(info: ToolInfo, args: dict, accounts: list[str]):
+    """User separation is enforced here in code, not only in the prompt."""
+    if info.account_field:
+        acc = args.get(info.account_field)
+        if acc not in accounts:
+            raise ToolError(f"Account '{acc}' is not in your account list.")
+
+
+async def run_local(tool_id: str, args: dict, mock: bool) -> Any:
+    impl = IMPLS.get(tool_id)
+    fn = impl and (impl.mock if mock else impl.real)
+    if fn is None:
+        raise ToolError(f"{tool_id} is not available in {'mock' if mock else 'live'} mode")
+    return await fn(args)

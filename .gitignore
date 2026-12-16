@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+*.egg-info/
+.pytest_cache/
+
+# Local data: databases, runner config and tokens, mock mailboxes
+*.db
+*.db-journal
+.csm-runner/
+mock_*.json
+connectors.json
+executing.json
+.env
+.env.*
