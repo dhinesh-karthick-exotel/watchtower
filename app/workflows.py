@@ -279,8 +279,7 @@ def tool_step_task(spec: dict) -> Task:
 
 def start(db: Session, user: User, wf: Workflow, inputs: dict) -> WorkflowRun:
     inputs = {f: str(inputs.get(f, "")) for f in wf.input_fields}
-    if inputs.get("account") and inputs["account"] not in S.user_accounts(db, user.id):
-        raise HTTPException(403, f"'{inputs['account']}' is not in your account list")
+    S.check_account(db, user, wf.input_fields, inputs)
     wr = WorkflowRun(owner_id=user.id, workflow_id=wf.id, steps=wf.steps, input=inputs,
                      current=wf.steps[0]["id"] if wf.steps else None)
     db.add(wr)
