@@ -387,3 +387,22 @@ def test_browser_gets_a_readable_error_page_and_programs_get_json(app):
     assert r.json()["detail"].endswith("not in your account list")
     out = TestClient(app).get("/", headers={"accept": "text/html"}, follow_redirects=False)
     assert out.status_code == 303 and out.headers["location"] == "/login"  # not signed in: still a redirect
+
+
+def test_a_task_with_an_account_field_needs_an_account(app):
+    from tests.conftest import add_user
+    add_user(app, "new@example.com", "New", [])
+    with app.state.Session() as db:
+        db.add(Task(owner_id=user(app, "new@example.com").id, name="T", mode="agent", input_fields=["account", "x"],
+                    tool_levels={}, skill_ids=[], knowledge_ids=[]))
+        db.commit()
+        tid = db.scalar(select(Task.id).where(Task.name == "T"))
+    c = browser(app, "new@example.com")
+    page = c.get("/tasks").text
+    assert "No accounts yet" in page and "<select name=\"in_account\">" not in page
+    assert "isn't set up yet" in page
+    r = c.post(f"/tasks/{tid}/run", data={"in_x": "1"})
+    assert r.status_code == 400 and "no accounts yet" in r.json()["detail"]
+    a = browser(app, ASHA)
+    r = a.post("/tasks/1/run", data={"in_account": "", "in_request": "x"})
+    assert r.status_code == 400 and r.json()["detail"] == "Choose an account"

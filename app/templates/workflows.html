@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import pill, icon %}{% block body %}
 <div class="head"><div><h1>Workflows</h1><div class="sub">Chain tasks, single tool calls, conditions, approvals and waits.</div></div>
+{% if not nav.paired %}<div class="hint">Your laptop isn't set up yet, so runs stay <b>Queued</b> until it is. <a href="/settings">Get your setup command →</a></div>
+{% elif not nav.online %}<div class="hint">Your laptop is offline, so new runs wait in <b>Queued</b> until it's back.</div>{% endif %}
   <span class="sp"></span><a href="/library?kind=workflow"><button>Browse library</button></a><a href="/workflows/new"><button class="pri">New workflow</button></a></div>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% for w in workflows %}
@@ -12,7 +14,8 @@
   <p class="mut sm" style="margin:4px 0 8px">{% for s in w.steps %}{{ s.name }}{% if not loop.last %} → {% endif %}{% endfor %}</p>
   <form method="post" action="/workflows/{{ w.id }}/start" class="row wrap">
     {% for f in w.input_fields %}
-      {% if f == "account" %}<select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
+      {% if f == "account" %}{% if accounts %}<select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
+      {% else %}<span class="waiting">No accounts yet{% if user.is_admin %}: <a href="/admin/users/{{ user.id }}">add yours in Admin</a>{% else %}: ask your admin to add them{% endif %}</span>{% endif %}
       {% else %}<input name="in_{{ f }}" placeholder="{{ f }}" style="min-width:240px">{% endif %}
     {% endfor %}
     <button class="pri">{{ icon("play") }} Start</button>

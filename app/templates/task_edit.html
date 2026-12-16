@@ -10,7 +10,8 @@
       <label><input type="radio" name="mode" value="simple" {% if task and task.mode == "simple" %}checked{% endif %}> Simple: one clear job</label></p>
     <p><b>Goal</b><br><textarea name="goal" rows="2">{{ task.goal if task else '' }}</textarea></p>
     <p><b>Instructions</b><br><textarea name="instructions" rows="6">{{ task.instructions if task else '' }}</textarea></p>
-    <p><b>Input fields</b> <span class="muted">comma separated, e.g. account, request</span><br>
+    <p><b>Input fields</b> <span class="muted">the <i>names</i> of what you fill in each time you run it, comma separated, e.g.
+      <code>account, request</code>. Not the values: <code>account</code> gives you a dropdown of your accounts when you run it.</span><br>
       <input name="input_fields" size="60" value="{{ task.input_fields | join(', ') if task else 'account' }}"></p>
     <p><b>Output format</b><br><textarea name="output_format" rows="2">{{ task.output_format if task else '' }}</textarea></p>
     <p><b>Done when</b><br><input name="done_when" size="80" value="{{ task.done_when if task else '' }}"></p>

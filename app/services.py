@@ -107,13 +107,24 @@ def user_accounts(db: Session, user_id: int) -> list[str]:
     return list(db.scalars(select(Account.name).where(Account.user_id == user_id)))
 
 
+NO_ACCOUNTS = "You have no accounts yet. An admin adds them in Admin → your name → Accounts."
+
+
+def check_account(db: Session, user: User, fields: list, inputs: dict):
+    """A task or workflow with an 'account' input needs one of the person's own accounts."""
+    account = (inputs.get("account") or "").strip()
+    mine = user_accounts(db, user.id)
+    if "account" in (fields or []) and not account:
+        raise HTTPException(400, "Choose an account" if mine else NO_ACCOUNTS)
+    if account and account not in mine:
+        raise HTTPException(403, f"'{account}' is not in your account list")
+
+
 def create_run(db: Session, user: User, task_id: int, inputs: dict) -> Run:
     task = db.get(Task, task_id)
     if not task or task.owner_id != user.id:
         raise HTTPException(404, "Task not found")
-    account = inputs.get("account")
-    if account and account not in user_accounts(db, user.id):
-        raise HTTPException(403, f"'{account}' is not in your account list")
+    check_account(db, user, task.input_fields, inputs)
     run = Run(owner_id=user.id, task_id=task.id, input=inputs, resume={"kind": "start"})
     db.add(run)
     db.commit()
