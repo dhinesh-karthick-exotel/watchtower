@@ -28,6 +28,18 @@ class ClaudeAgentRunner:
         self.workdir = data_dir() / "claude-work"  # sessions are stored per working directory
         self.workdir.mkdir(exist_ok=True)
 
+    @staticmethod
+    def _env(uses_connectors: bool) -> dict:
+        env = {
+            # Prompt cache for 1 hour instead of 5 minutes: runs pause for approvals and replies and then
+            # resume the same session, so the conversation so far is read from cache, not re-sent fresh.
+            "ENABLE_PROMPT_CACHING_1H": "1",
+        }
+        if uses_connectors:
+            # claude.ai connectors load in the background; without this, a fast first turn starts without them.
+            env["MCP_CONNECTION_NONBLOCKING"] = "false"
+        return env
+
     def _local_tools(self, host, tools):
         def make(t):
             @tool(sdk_name(t.id), t.description, IMPLS[t.id].schema)
@@ -77,8 +89,7 @@ class ClaudeAgentRunner:
             strict_mcp_config=not uses_connectors,
             allowed_tools=list(names),  # the hook still runs first and can deny
             disallowed_tools=hidden,
-            # claude.ai connectors load in the background; without this, a fast first turn starts without them.
-            env={"MCP_CONNECTION_NONBLOCKING": "false"} if uses_connectors else {},
+            env=self._env(uses_connectors),
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool])],
                    "PostToolUse": [HookMatcher(matcher=None, hooks=[post_tool])]},
             setting_sources=[],
@@ -90,11 +101,12 @@ class ClaudeAgentRunner:
             cwd=str(self.workdir),
         )
 
-        res = TaskResult(session_id=session_id)
+        res = TaskResult(session_id=session_id, model=task.model)
         texts: list[str] = []
         try:
             async for msg in query(prompt=input, options=options):
                 if isinstance(msg, AssistantMessage):
+                    res.model = msg.model or res.model
                     text = "".join(b.text for b in msg.content if isinstance(b, TextBlock))
                     if text.strip():
                         texts.append(text)
@@ -102,7 +114,7 @@ class ClaudeAgentRunner:
                 elif isinstance(msg, ResultMessage):
                     self._read_result(msg, res, texts, host)
         except ResultError:
-            # The CLI yields the error ResultMessage (already read above, with its cost), then exits non-zero.
+            # The CLI yields the error ResultMessage (already read above, with its usage), then exits non-zero.
             if res.status == "done" and not host.should_stop:
                 res.status, res.error = "failed", res.error or "Claude returned an error"
         return res
@@ -111,9 +123,9 @@ class ClaudeAgentRunner:
     def _read_result(msg: ResultMessage, res: TaskResult, texts: list[str], host):
         usage = msg.usage or {}
         res.session_id = msg.session_id or res.session_id
-        res.cost_usd = msg.total_cost_usd or 0.0
-        res.tokens_in = (usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0)
-                         + usage.get("cache_creation_input_tokens", 0))
+        res.tokens_in = usage.get("input_tokens", 0)
+        res.cache_read_tokens = usage.get("cache_read_input_tokens", 0)
+        res.cache_write_tokens = usage.get("cache_creation_input_tokens", 0)
         res.tokens_out = usage.get("output_tokens", 0)
         res.result = msg.result or (texts[-1] if texts else "")
         if msg.subtype in ("error_max_turns", "error_max_budget_usd"):

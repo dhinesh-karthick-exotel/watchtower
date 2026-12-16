@@ -6,6 +6,7 @@ keywords only, so knowledge search always works.
 """
 import logging
 import os
+from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
@@ -46,11 +47,38 @@ class FastEmbedder:
         return np.asarray(next(iter(m.query_embed([text]))), dtype=np.float32) if m else None
 
 
+class QueryCache:
+    """Agents often search the same thing again (each resume, each account): reuse the vector."""
+
+    def __init__(self, size: int = 2000):
+        self.size, self.items, self.hits = size, OrderedDict(), 0
+
+    def get(self, embedder, text: str):
+        key = (embedder.name, text.strip().lower())
+        if key in self.items:
+            self.items.move_to_end(key)
+            self.hits += 1
+            return self.items[key]
+        v = embedder.query(text)
+        if v is not None:
+            self.items[key] = v
+            if len(self.items) > self.size:
+                self.items.popitem(last=False)
+        return v
+
+
+query_cache = QueryCache()
+
+
 _embedder = FastEmbedder()
 
 
 def get() -> FastEmbedder:
     return _embedder
+
+
+def query(text: str):
+    return query_cache.get(_embedder, text)
 
 
 def use(embedder):

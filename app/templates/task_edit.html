@@ -54,8 +54,7 @@
     <h3>AI and limits</h3>
     <p>Provider <select name="provider"><option value="claude" selected>Claude</option></select>
        Model <input name="model" value="{{ task.model if task else 'claude-opus-5-5' }}" size="22">
-       Max turns <input name="max_turns" value="{{ task.max_turns if task else 30 }}" size="4">
-       Max budget (USD) <input name="max_budget_usd" value="{{ task.max_budget_usd if task else 2 }}" size="5"></p>
+       Max turns <input name="max_turns" value="{{ task.max_turns if task else 30 }}" size="4"></p>
   </div>
   <button>Save task</button> <a href="/">Cancel</a>
 </form>

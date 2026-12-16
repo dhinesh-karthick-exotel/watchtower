@@ -237,8 +237,9 @@ class Engine:
             else:
                 status = result.status
             await self.client.report(bundle.run_id, P.ReportIn(
-                status=status, output=result.result, session_id=result.session_id, cost_usd=result.cost_usd,
-                tokens_in=result.tokens_in, tokens_out=result.tokens_out, error=result.error, summary=host.summary))
+                status=status, output=result.result, session_id=result.session_id, model=result.model,
+                tokens_in=result.tokens_in, cache_read_tokens=result.cache_read_tokens,
+                cache_write_tokens=result.cache_write_tokens, tokens_out=result.tokens_out, error=result.error, summary=host.summary))
         except Exception as e:  # report, never crash the runner loop
             await self.client.report(bundle.run_id, P.ReportIn(status="failed", error=f"{type(e).__name__}: {e}"))
         finally:

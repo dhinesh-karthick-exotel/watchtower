@@ -49,6 +49,19 @@ tests/
   input, once. If it never reports back, the action is marked "check manually".
 - Connector tools not in the catalog cannot be picked. Adding one is one line in `shared/catalog.py`.
 
+## Usage and caching
+
+- Runs use each person's Claude subscription, so the app shows no money. Each run stores the model and
+  its tokens: fresh input, read from the prompt cache, written to the prompt cache, and output.
+- Prompt caching: the system prompt and tool list of a task never change between runs or resumes
+  (run input, notes, replies and the summary go in messages), so Claude reads them from cache. Runs use
+  the 1-hour cache, because they pause for approvals and replies and then resume the same session.
+  A test (`test_prompt_prefix_is_identical_across_runs_and_resumes`) guards this.
+- Knowledge: search vectors for repeated questions are cached, and refreshing a link re-embeds only the
+  text that changed.
+- Answers themselves are never reused between runs: account data changes and actions must not be
+  replayed.
+
 ## Switching AI provider
 
 Every provider implements `run_task(task, input, session_id, host) -> result, cost, session_id`.

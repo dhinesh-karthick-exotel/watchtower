@@ -177,3 +177,39 @@ def test_files_saved_while_model_was_down_get_meaning_search_later(app):
     assert "within 7 working days" in ask(app, col, "When does a customer get money back for a failed top-up?")[0]["text"]
     with app.state.Session() as db:
         assert all(ch.embedding for ch in db.query(KnowledgeChunk).all())
+
+
+def test_refresh_reuses_vectors_for_unchanged_text_and_queries_are_cached(app):
+    from app import embeddings
+
+    class Counting:
+        def __init__(self, real):
+            self.real, self.name, self.passages_done, self.queries_done = real, real.name, 0, 0
+
+        def passages(self, texts):
+            self.passages_done += len(texts)
+            return self.real.passages(texts)
+
+        def query(self, text):
+            self.queries_done += 1
+            return self.real.query(text)
+
+    real = embeddings.get()
+    counting = Counting(real)
+    embeddings.use(counting)
+    try:
+        with app.state.Session() as db:
+            c = KnowledgeCollection(owner_id=user(app, "asha@example.com").id, name="Cache")
+            db.add(c)
+            db.commit()
+            paras = ["Paragraph about pricing " + "x " * 500, "Paragraph about refunds " + "y " * 500]
+            src = K.store_source(db, c.id, "url", "Doc", "https://docs.example.com/a", "\n\n".join(paras))
+            first = counting.passages_done
+            K.store_source(db, c.id, "url", "Doc", src.uri, "\n\n".join([paras[0], "Changed refunds text"]), src)
+            assert counting.passages_done - first == 1  # only the changed piece was embedded again
+            col = c.id
+        for _ in range(3):
+            ask(app, col, "Refund timing question for cache test")
+        assert counting.queries_done == 1
+    finally:
+        embeddings.use(real)

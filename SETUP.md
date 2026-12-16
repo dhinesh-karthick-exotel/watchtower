@@ -66,6 +66,11 @@ In live mode (`MOCK_TOOLS=0`) the runner lists your connected claude.ai connecto
    `.venv/bin/python -m runner mock-reply <thread shown on the run page> "Nothing wrong; they moved to the v2 API" --from Priya`
 4. Edit and approve the customer email. The run finishes and shows its cost.
 
+## Changing the database tables
+
+This prototype has no migrations yet. After pulling a change to `app/models.py`, delete
+`csm_engine.db` and run the seed again (test data only).
+
 ## Tests
 
 ```bash

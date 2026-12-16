@@ -280,3 +280,23 @@ def test_chunking_keeps_paragraphs_and_limits_size():
     pieces = K.chunk(text)
     assert all(len(p) <= 1200 + 300 for p in pieces) and len(pieces) > 5
     assert "Paragraph 0" in pieces[0] and "Paragraph 39" in pieces[-1]
+
+
+# ---------- prompt caching ----------
+
+def test_prompt_prefix_is_identical_across_runs_and_resumes(app):
+    """Prompt caching only works if the system prompt and tool list never change for a task.
+    Anything that changes per run (input, notes, replies, summary) must go in messages, not the prefix."""
+    from runner.engine import ToolHost
+    set_task_tools(app, 1, {"sf.get_account": "", "chat.send_message": "", "wait_for_reply": ""})
+    client = pair_runner(app, ASHA)
+    eng, _ = engine(client, [])
+    start_run(app)
+    start_run(app, account="Globex")
+    a, b = run(client.claim()), run(client.claim())
+    b.summary = {"facts": ["something learned"], "people_asked": ["Priya"], "replies": [], "open": []}
+    b.notes = ["be brief"]
+    ha, hb = ToolHost(eng, a), ToolHost(eng, b)
+    assert ha.system_prompt == hb.system_prompt
+    assert [t.id for t in ha.tools] == [t.id for t in hb.tools]
+    assert "Acme" not in ha.system_prompt and "Globex" not in hb.system_prompt

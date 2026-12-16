@@ -20,11 +20,11 @@
 
 <h2>My runs</h2>
 <div class="card"><table>
-  <tr><th>#</th><th>Task</th><th>Status</th><th>Cost</th><th></th></tr>
+  <tr><th>#</th><th>Task</th><th>Status</th><th></th></tr>
   {% for r in runs %}
   <tr><td><a href="/runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ task_names.get(r.task_id) }}</td>
-      <td><span class="status">{{ r.status }}</span></td><td>${{ "%.4f"|format(r.cost_usd) }}</td>
+      <td><span class="status">{{ r.status }}</span></td>
       <td class="waiting">{{ labels[r.id] }}</td></tr>
-  {% else %}<tr><td colspan="5" class="muted">No runs yet.</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="4" class="muted">No runs yet.</td></tr>{% endfor %}
 </table></div>
 {% endblock %}

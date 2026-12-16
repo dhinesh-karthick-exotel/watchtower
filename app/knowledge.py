@@ -179,18 +179,23 @@ def store_source(db: Session, collection_id: int, kind: str, title: str, uri: st
                  source: KnowledgeSource | None = None) -> KnowledgeSource:
     """text: a string, or a list of (page, text) pieces."""
     pieces = [(None, text)] if isinstance(text, str) else text
+    reuse: dict[str, bytes] = {}  # on refresh, text that did not change keeps its vector (no re-embedding)
     if source is None:
         source = KnowledgeSource(collection_id=collection_id, kind=kind, title=title[:300], uri=uri[:1000])
         db.add(source)
         db.flush()
     else:
         for old in db.scalars(select(KnowledgeChunk).where(KnowledgeChunk.source_id == source.id)):
+            if old.embedding and source.title == title[:300]:
+                reuse[old.text] = old.embedding
             db.delete(old)
         source.title, source.error = title[:300], ""
     source.fetched_at = utcnow()
     rows = [KnowledgeChunk(source_id=source.id, seq=i, page=page, text=piece)
             for i, (page, piece) in enumerate((pg, c) for pg, t in pieces for c in chunk(t))]
-    embed_chunks(rows, source.title)
+    for r in rows:
+        r.embedding = reuse.get(r.text)
+    embed_chunks([r for r in rows if r.embedding is None], source.title)
     db.add_all(rows)
     db.commit()
     return source
@@ -254,7 +259,7 @@ def search(db: Session, owner_id: int, collection_ids: list[int], query: str, k:
 
     keyword = _bm25(tokens(query), [Counter(tokens(f"{s.title} {c.text}")) for c, s in rows])
     meaning = [0.0] * len(rows)
-    qv = E.get().query(query)
+    qv = E.query(query)
     if qv is not None:
         missing = [(c, s) for c, s in rows if c.embedding is None]  # e.g. saved while the model was down
         for c, s in missing:

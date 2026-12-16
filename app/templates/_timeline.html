@@ -1,7 +1,6 @@
 <div class="card" data-status="{{ run.status }}">
   <span class="status">{{ run.status }}</span>
   {% if label %}<span class="waiting">{{ label }}</span>{% endif %}
-  <span class="muted">· cost ${{ "%.4f"|format(run.cost_usd) }} · tokens {{ run.tokens_in }} in / {{ run.tokens_out }} out</span>
   {% if run.error %}<p style="color:#b91c1c">{{ run.error }}</p>{% endif %}
   {% if run.output %}<h4>Result</h4><pre>{{ run.output.text if run.output.text is defined else (run.output | pretty) }}</pre>{% endif %}
   {% if run.summary %}<h4>Running summary</h4><pre>{{ run.summary | pretty }}</pre>{% endif %}

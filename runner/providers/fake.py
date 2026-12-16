@@ -27,7 +27,7 @@ class FakeProvider:
             if step[0] == "final":
                 self.positions[sid] = i
                 await host.log_model(step[1], "fake")
-                return TaskResult(result=step[1], cost_usd=0.01, session_id=sid, tokens_in=100, tokens_out=20)
+                return TaskResult(result=step[1], session_id=sid, model="fake", tokens_in=100, tokens_out=20)
             _, tool_id, args = step
             decision = await host.check(tool_id, args)
             if not decision.allow:
@@ -40,6 +40,6 @@ class FakeProvider:
             self.tool_results.append((tool_id, out))
             if host.should_stop:
                 self.positions[sid] = i
-                return TaskResult(cost_usd=0.01, session_id=sid, tokens_in=100, tokens_out=20)
+                return TaskResult(session_id=sid, model="fake", tokens_in=100, tokens_out=20)
         self.positions[sid] = i
         return TaskResult(status="failed", error="script ended", session_id=sid)

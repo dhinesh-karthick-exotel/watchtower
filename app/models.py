@@ -95,8 +95,11 @@ class Run(Base):
     wait: Mapped[dict | None] = mapped_column(JSON, default=None)
     summary: Mapped[dict | None] = mapped_column(JSON, default=None)
     error: Mapped[str] = mapped_column(Text, default="")
-    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    tokens_in: Mapped[int] = mapped_column(Integer, default=0)
+    # Usage (subscription, so no money): the model and tokens, summed over all turns.
+    model: Mapped[str] = mapped_column(String(60), default="")
+    tokens_in: Mapped[int] = mapped_column(Integer, default=0)  # not from the prompt cache
+    cache_read_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     lease_until: Mapped[datetime | None] = mapped_column(default=None)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)

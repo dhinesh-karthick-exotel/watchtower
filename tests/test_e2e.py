@@ -86,12 +86,12 @@ def test_full_run_with_wait_approval_and_resume(app):
     with app.state.Session() as db:
         assert db.get(Action, action.id).status == "done"
 
-    # Every step is logged, with who approved, and the cost adds up over the 3 turns.
+    # Every step is logged, with who approved, and the tokens add up over the 3 turns.
     kinds = [s.kind for s in steps(app, run_id)]
     for k in ("tool", "reply", "approval", "model", "status"):
         assert k in kinds
     assert any(s.kind == "approval" and s.approved_by == "Asha" for s in steps(app, run_id))
-    assert abs(r.cost_usd - 0.03) < 1e-9
+    assert r.tokens_in == 300 and r.tokens_out == 60 and r.model == "fake"
     assert r.summary["people_asked"] == ["Priya"]
 
 

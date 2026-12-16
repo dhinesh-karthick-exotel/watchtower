@@ -185,8 +185,10 @@ def app_step(db: Session, run: Run, kind: str, output, tool=None, approved_by=No
 
 
 def report(db: Session, run: Run, r: P.ReportIn):
-    run.cost_usd += r.cost_usd
+    run.model = r.model or run.model
     run.tokens_in += r.tokens_in
+    run.cache_read_tokens += r.cache_read_tokens
+    run.cache_write_tokens += r.cache_write_tokens
     run.tokens_out += r.tokens_out
     if r.session_id:
         run.session_id = r.session_id
@@ -204,7 +206,7 @@ def report(db: Session, run: Run, r: P.ReportIn):
         run.output = r.output if isinstance(r.output, dict) else {"text": r.output}
         run.finished_at = utcnow()
     db.commit()
-    app_step(db, run, "status", {"status": run.status, "error": run.error, "cost_usd": r.cost_usd})
+    app_step(db, run, "status", {"status": run.status, "error": run.error})
 
 
 def control(db: Session, run: Run) -> P.ControlOut:
@@ -404,7 +406,9 @@ def save_task(db: Session, user: User, task: Task | None, f: dict) -> Task:
             raise HTTPException(400, f"Bad level for {tid}")
         levels[tid] = lvl
     try:
-        max_turns, budget = int(f.get("max_turns") or 30), float(f.get("max_budget_usd") or 2)
+        # The budget is not shown (subscription); it stays as a hidden runaway guard.
+        max_turns = int(f.get("max_turns") or 30)
+        budget = float(f.get("max_budget_usd") or (task.max_budget_usd if task else 2))
     except ValueError:
         raise HTTPException(400, "Max turns and budget must be numbers")
     if not (1 <= max_turns <= 200 and 0 < budget <= 50):

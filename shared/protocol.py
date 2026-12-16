@@ -149,8 +149,11 @@ class ReportIn(BaseModel):
     status: Literal["done", "failed", "paused", "limit", "cancelled"]
     output: Any = None
     session_id: str | None = None
-    cost_usd: float = 0.0
-    tokens_in: int = 0
+    # Usage for this turn. Runs use a subscription, so we keep tokens and the model, not money.
+    model: str = ""
+    tokens_in: int = 0  # input tokens not served from the prompt cache
+    cache_read_tokens: int = 0  # input tokens served from the prompt cache
+    cache_write_tokens: int = 0  # input tokens written to the prompt cache
     tokens_out: int = 0
     error: str = ""
     summary: dict[str, Any] | None = None
