@@ -1,0 +1,41 @@
+{% extends "base.html" %}{% block body %}
+<p class="sm"><a href="/library">← Library</a></p>
+<div class="head"><div><h1>{{ item.name }}</h1>
+  <div class="sub">{{ item.kind | capitalize }} · by {{ authors.get(item.author_id, "?") }} · v{{ item.version }} · updated {{ (item.updated_at | lt("%d %b %Y")) }}</div></div>
+  <span class="sp"></span>
+  <form method="post" action="/library/{{ item.id }}/copy"><button class="pri">Copy to my {{ item.kind }}s</button></form>
+  {% if item.author_id == user.id or user.is_admin %}<form method="post" action="/library/{{ item.id }}/remove" onsubmit="return confirm('Remove it from the library? Copies people made stay theirs.')"><button class="danger">Remove</button></form>{% endif %}
+</div>
+<div class="grid4">
+  <div class="stat"><span>Rating</span><b>{% if stats.rating %}★ {{ stats.rating }}{% else %}–{% endif %}</b></div>
+  <div class="stat"><span>Success rate</span><b>{% if stats.success is not none %}{{ (stats.success * 100) | round | int }}%{% else %}–{% endif %}</b></div>
+  <div class="stat"><span>Time saved (reported)</span><b>{{ stats.minutes_saved }} min</b></div>
+  <div class="stat"><span>{% if stats.avg_tokens %}Avg tokens per run{% else %}Copies{% endif %}</span><b>{{ "{:,}".format(stats.avg_tokens) if stats.avg_tokens else stats.copies }}</b></div>
+</div>
+<p class="mut sm">{{ stats.runs }} runs and {{ stats.copies }} copies so far, counting everyone's copies. Success comes from "How did it go?" answers when there are any, else from run results.</p>
+{% set c = item.content %}
+<div class="card">
+  <p>{{ item.description }}</p>
+  {% if item.kind == "skill" %}
+    <h4>When to use</h4><pre>{{ c.when_to_use }}</pre><h4>Steps</h4><pre>{{ c.steps }}</pre>{% if c.examples %}<h4>Examples</h4><pre>{{ c.examples }}</pre>{% endif %}
+  {% elif item.kind == "task" %}
+    <p class="sm"><b>Inputs:</b> {{ c.input_fields | join(", ") or "none" }} · <b>Model:</b> {{ c.model }} · <b>Mode:</b> {{ c.mode }}</p>
+    {% if c.instructions %}<h4>Instructions</h4><pre>{{ c.instructions }}</pre>{% endif %}
+    {% if c.output_format %}<h4>What it hands back</h4><pre>{{ c.output_format }}</pre>{% endif %}
+    <h4>Tools</h4><p class="sm">{% for t, l in c.tool_levels.items() %}<code>{{ t }}</code> {{ l }}{% if not loop.last %} · {% endif %}{% endfor %}</p>
+    {% if c.skills %}<h4>Skills included</h4><p class="sm">{% for s in c.skills %}{{ s.name }}{% if not loop.last %} · {% endif %}{% endfor %}</p>{% endif %}
+    <p class="mut sm">Knowledge is not copied (it can hold private documents). Attach your own after copying. Tool levels can never be looser than your own access.</p>
+  {% else %}
+    <p class="sm"><b>Inputs:</b> {{ c.input_fields | join(", ") or "none" }}</p>
+    <h4>Steps</h4>
+    <ol class="sm">{% for s in c.steps %}<li><b>{{ s.name }}</b> <span class="mut">({{ s.type }}{% if s.type == "task" and c.tasks.get(s.task_id | string) %}: {{ c.tasks[s.task_id | string].name }}{% elif s.type == "tool" %}: {{ s.tool }}{% endif %})</span></li>{% endfor %}</ol>
+    <p class="mut sm">Copying also copies its {{ c.tasks | length }} task{{ "s" if c.tasks | length != 1 }}.</p>
+  {% endif %}
+</div>
+<div class="card"><h4>Your rating</h4>
+  <form method="post" action="/library/{{ item.id }}/rate" class="stars">{% for n in range(1, 6) %}<button name="stars" value="{{ n }}" class="{{ 'on' if n <= my_stars }}" title="{{ n }} star{{ 's' if n > 1 }}">★</button>{% endfor %}</form></div>
+<div class="card" id="comments"><h4>Comments</h4>
+  {% for cm in comments %}<p class="sm"><b>{{ authors.get(cm.user_id, "?") }}</b> <span class="mut">{{ (cm.created_at | lt("%d %b")) }}</span><br>{{ cm.text }}</p>
+  {% else %}<p class="mut sm">No comments yet.</p>{% endfor %}
+  <form method="post" action="/library/{{ item.id }}/comment" class="row"><input name="text" placeholder="Tips, what worked, what to change…" style="flex:1"><button>Comment</button></form></div>
+{% endblock %}

@@ -1,4 +1,4 @@
-"""Tables. Triggers and library tables come in later slices."""
+"""Tables."""
 from datetime import datetime
 
 from sqlalchemy import LargeBinary, JSON, Float, ForeignKey, Integer, String, Text, UniqueConstraint
@@ -15,6 +15,8 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(200))
     is_admin: Mapped[bool] = mapped_column(default=False)  # manages users, accounts and tool access; not their runs
     active: Mapped[bool] = mapped_column(default=True)  # inactive users can't log in and their runners are refused
+    notify_mac: Mapped[bool] = mapped_column(default=True)  # Mac notifications from the laptop runner
+    notify_chat_space: Mapped[str] = mapped_column(String(300), default="")  # Google Chat space for alerts; "" = off
 
 
 class UserSession(Base):  # browser login sessions
@@ -51,6 +53,7 @@ class Account(Base):  # the customer accounts a user may work on
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     name: Mapped[str] = mapped_column(String(200))
     sf_account_id: Mapped[str | None] = mapped_column(String(50), default=None)
+    email_domains: Mapped[str] = mapped_column(String(300), default="")  # e.g. "acme.com, acme.io": new-email triggers
     __table_args__ = (UniqueConstraint("user_id", "name"),)
 
 
@@ -81,6 +84,7 @@ class Task(Base):
     skill_ids: Mapped[list] = mapped_column(JSON, default=list)
     knowledge_ids: Mapped[list] = mapped_column(JSON, default=list)  # knowledge collection ids
     visibility: Mapped[str] = mapped_column(String(20), default="private")
+    copied_from: Mapped[int | None] = mapped_column(Integer, default=None)  # library item id
 
 
 class Run(Base):
@@ -109,6 +113,7 @@ class Run(Base):
     cache_write_tokens: Mapped[int] = mapped_column(Integer, default=0)
     tokens_out: Mapped[int] = mapped_column(Integer, default=0)
     lease_until: Mapped[datetime | None] = mapped_column(default=None)
+    trigger_id: Mapped[int | None] = mapped_column(Integer, default=None)  # the trigger that started it
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(default=None)
 
@@ -166,6 +171,7 @@ class Skill(Base):
     examples: Mapped[str] = mapped_column(Text, default="")
     visibility: Mapped[str] = mapped_column(String(20), default="private")
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+    copied_from: Mapped[int | None] = mapped_column(Integer, default=None)  # library item id
 
     def as_markdown(self) -> str:
         md = f"# {self.name}\n\n## When to use\n{self.when_to_use}\n\n## Steps\n{self.steps}\n"
@@ -210,6 +216,7 @@ class Workflow(Base):
     input_fields: Mapped[list] = mapped_column(JSON, default=list)
     steps: Mapped[list] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+    copied_from: Mapped[int | None] = mapped_column(Integer, default=None)  # library item id
 
 
 class WorkflowRun(Base):
@@ -226,6 +233,7 @@ class WorkflowRun(Base):
     executed: Mapped[int] = mapped_column(Integer, default=0)  # steps started, to stop endless loops
     resume_at: Mapped[datetime | None] = mapped_column(default=None)
     error: Mapped[str] = mapped_column(Text, default="")
+    trigger_id: Mapped[int | None] = mapped_column(Integer, default=None)
     created_at: Mapped[datetime] = mapped_column(default=utcnow)
     finished_at: Mapped[datetime | None] = mapped_column(default=None)
 
@@ -264,3 +272,95 @@ class OAuthCode(Base):  # one-time sign-in code, PKCE protected, 5 minutes
     code_challenge: Mapped[str] = mapped_column(String(200))
     expires_at: Mapped[datetime]
     used_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class Trigger(Base):
+    """Starts a task or workflow: on a schedule, from a webhook, or when a matching email arrives."""
+    __tablename__ = "triggers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    target_type: Mapped[str] = mapped_column(String(10))  # task / workflow
+    target_id: Mapped[int] = mapped_column(Integer)
+    kind: Mapped[str] = mapped_column(String(10))  # schedule / webhook / email
+    enabled: Mapped[bool] = mapped_column(default=True)
+    # schedule: {"every": "weekdays|daily|weekly|hours", "time": "09:00", "weekday": 0, "hours": 4}
+    # email: {"from": "...", "subject": "..."}
+    config: Mapped[dict] = mapped_column(JSON, default=dict)
+    inputs: Mapped[dict] = mapped_column(JSON, default=dict)  # fixed inputs; may use {{email.from}} etc.
+    each_account: Mapped[bool] = mapped_column(default=False)  # one run per account I work on
+    secret_hash: Mapped[str | None] = mapped_column(String(64), default=None, index=True)  # webhook
+    next_at: Mapped[datetime | None] = mapped_column(default=None)  # schedule (UTC)
+    baseline_done: Mapped[bool] = mapped_column(default=False)  # email: first check only remembers what exists
+    last_fired_at: Mapped[datetime | None] = mapped_column(default=None)
+    last_checked_at: Mapped[datetime | None] = mapped_column(default=None)
+    last_error: Mapped[str] = mapped_column(Text, default="")
+    fired_count: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class TriggerSeen(Base):  # emails a trigger has already handled, so each starts at most one run
+    __tablename__ = "trigger_seen"
+    trigger_id: Mapped[int] = mapped_column(ForeignKey("triggers.id"), primary_key=True)
+    key: Mapped[str] = mapped_column(String(300), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    kind: Mapped[str] = mapped_column(String(30))  # approval / failed / interrupted / no_reply / done
+    title: Mapped[str] = mapped_column(String(300))
+    body: Mapped[str] = mapped_column(Text, default="")
+    link: Mapped[str] = mapped_column(String(300), default="")  # path in the app, e.g. /runs/12
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+    read_at: Mapped[datetime | None] = mapped_column(default=None)
+    mac_sent_at: Mapped[datetime | None] = mapped_column(default=None)
+    chat_sent_at: Mapped[datetime | None] = mapped_column(default=None)
+
+
+class LibraryItem(Base):
+    """A published copy of a task, skill or workflow. Republishing updates it and raises the version."""
+    __tablename__ = "library_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))  # task / skill / workflow
+    source_id: Mapped[int] = mapped_column(Integer)
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    content: Mapped[dict] = mapped_column(JSON, default=dict)  # frozen copy
+    published_at: Mapped[datetime] = mapped_column(default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=utcnow)
+    __table_args__ = (UniqueConstraint("kind", "source_id"),)
+
+
+class LibraryComment(Base):
+    __tablename__ = "library_comments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("library_items.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)
+
+
+class LibraryRating(Base):
+    __tablename__ = "library_ratings"
+    item_id: Mapped[int] = mapped_column(ForeignKey("library_items.id"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), primary_key=True)
+    stars: Mapped[int] = mapped_column(Integer)
+
+
+class Feedback(Base):
+    """"How did it go?" on a finished run or workflow run: feeds success rate and time saved."""
+    __tablename__ = "feedback"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id"), default=None, index=True)
+    workflow_run_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_runs.id"), default=None, index=True)
+    result: Mapped[str] = mapped_column(String(10))  # yes / partly / no
+    edits: Mapped[str] = mapped_column(String(10), default="none")  # none / small / large / rejected
+    minutes_saved: Mapped[int] = mapped_column(Integer, default=0)
+    comment: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(default=utcnow)

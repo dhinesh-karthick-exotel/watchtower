@@ -3,8 +3,8 @@ and a runner can only touch runs of its own user that are pinned to it."""
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
-from app import services as S
-from app.models import Runner
+from app import notify as N, services as S, triggers as T
+from app.models import Runner, Trigger, User
 from shared import protocol as P
 
 router = APIRouter(prefix="/runner/v1")
@@ -116,3 +116,34 @@ def control(run_id: int, runner: Runner = Depends(get_runner), db: Session = Dep
 def report(run_id: int, body: P.ReportIn, runner: Runner = Depends(get_runner), db: Session = Depends(get_db)):
     S.report(db, S.runner_run(db, runner, run_id), body)
     return {"ok": True}
+
+
+@router.post("/runs/{run_id}/wait-checked")
+def wait_checked(run_id: int, runner: Runner = Depends(get_runner), db: Session = Depends(get_db)):
+    S.wait_checked(db, S.runner_run(db, runner, run_id))
+    return {"ok": True}
+
+
+@router.get("/email-triggers", response_model=list[P.EmailTriggerOut])
+def email_triggers(runner: Runner = Depends(get_runner), db: Session = Depends(get_db)):
+    return [P.EmailTriggerOut(id=t.id, query=T.gmail_query(t.config), baseline=not t.baseline_done)
+            for t in T.due_email_triggers(db, runner.user_id)]
+
+
+@router.post("/email-triggers/{trigger_id}/found")
+def emails_found(trigger_id: int, body: P.EmailsFoundIn, runner: Runner = Depends(get_runner),
+                 db: Session = Depends(get_db)):
+    t = db.get(Trigger, trigger_id)
+    if not t or t.owner_id != runner.user_id or t.kind != "email":
+        raise HTTPException(404)
+    return {"started": T.emails_found(db, t, body.emails, body.error)}
+
+
+@router.post("/notifications/take", response_model=P.TakeNotificationsOut)
+def take_notifications(body: P.TakeNotificationsIn, request: Request, runner: Runner = Depends(get_runner),
+                       db: Session = Depends(get_db)):
+    from app.ui import base_url
+    user = db.get(User, runner.user_id)
+    items = [P.NotificationOut(id=n.id, title=n.title, body=n.body, url=base_url(request) + n.link if n.link else "")
+             for n in N.take(db, user, body.channel)]
+    return P.TakeNotificationsOut(items=items, chat_space=user.notify_chat_space if body.channel == "chat" else "")

@@ -1,0 +1,21 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}{% block body %}
+<div class="head"><div><h1>Tasks</h1><div class="sub">A task is one job for an agent: a goal, the tools it may use and what to hand back.</div></div>
+  <span class="sp"></span><a href="/library?kind=task"><button>Browse library</button></a><a href="/tasks/new"><button class="pri">New task</button></a></div>
+{% for t in tasks %}
+<div class="card">
+  <div class="row"><b>{{ t.name }}</b><span class="pill p-gry">{{ t.mode }}</span>
+    {% if published[t.id] %}<a href="/library/{{ published[t.id].id }}" class="pill p-blu">In library v{{ published[t.id].version }}</a>{% endif %}
+    {% if triggers.get(t.id) %}<a href="/triggers" class="pill p-pur">{{ triggers[t.id] }} trigger{{ "s" if triggers[t.id] > 1 }}</a>{% endif %}
+    <span class="sp"></span><a href="/tasks/{{ t.id }}/edit">Edit</a> · <a href="/triggers?target=task:{{ t.id }}">Add trigger</a></div>
+  {% if t.goal %}<p class="mut sm" style="margin:4px 0 8px">{{ t.goal }}</p>{% endif %}
+  <form method="post" action="/tasks/{{ t.id }}/run" class="row wrap">
+    {% for f in t.input_fields %}
+      {% if f == "account" %}<select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
+      {% else %}<input name="in_{{ f }}" placeholder="{{ f }}" style="min-width:240px">{% endif %}
+    {% endfor %}
+    <button class="pri">{{ icon("play") }} Run now</button>
+    <span class="mut sm">{{ t.model }} · {{ t.tool_levels | length }} tools</span>
+  </form>
+</div>
+{% else %}<div class="card empty">No tasks yet. <a href="/tasks/new">Create one</a> or copy one from the <a href="/library">Library</a>.</div>{% endfor %}
+{% endblock %}

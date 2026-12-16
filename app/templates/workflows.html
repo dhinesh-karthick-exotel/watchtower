@@ -1,28 +1,31 @@
-{% extends "base.html" %}{% block body %}
-<h2>My workflows <a href="/workflows/new" style="font-size:15px">+ New workflow</a></h2>
-{% if error %}<div class="card waiting">{{ error }}</div>{% endif %}
+{% extends "base.html" %}{% from "_macros.html" import pill, icon %}{% block body %}
+<div class="head"><div><h1>Workflows</h1><div class="sub">Chain tasks, single tool calls, conditions, approvals and waits.</div></div>
+  <span class="sp"></span><a href="/library?kind=workflow"><button>Browse library</button></a><a href="/workflows/new"><button class="pri">New workflow</button></a></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% for w in workflows %}
 <div class="card">
-  <b>{{ w.name }}</b> <span class="muted">{{ w.steps | length }} steps</span> <a href="/workflows/{{ w.id }}/edit">Edit</a>
-  {% if w.description %}<p class="muted">{{ w.description }}</p>{% endif %}
-  <p class="muted">{% for s in w.steps %}{{ loop.index }}. {{ s.name }} <i>({{ s.type }})</i>{% if not loop.last %} → {% endif %}{% endfor %}</p>
-  <form method="post" action="/workflows/{{ w.id }}/start">
+  <div class="row"><b>{{ w.name }}</b><span class="pill p-gry">{{ w.steps | length }} steps</span>
+    {% if published[w.id] %}<a href="/library/{{ published[w.id].id }}" class="pill p-blu">In library v{{ published[w.id].version }}</a>{% endif %}
+    {% if triggers.get(w.id) %}<a href="/triggers" class="pill p-pur">{{ triggers[w.id] }} trigger{{ "s" if triggers[w.id] > 1 }}</a>{% endif %}
+    <span class="sp"></span><a href="/workflows/{{ w.id }}/edit">Edit</a> · <a href="/triggers?target=workflow:{{ w.id }}">Add trigger</a></div>
+  {% if w.description %}<p class="mut sm" style="margin:4px 0">{{ w.description }}</p>{% endif %}
+  <p class="mut sm" style="margin:4px 0 8px">{% for s in w.steps %}{{ s.name }}{% if not loop.last %} → {% endif %}{% endfor %}</p>
+  <form method="post" action="/workflows/{{ w.id }}/start" class="row wrap">
     {% for f in w.input_fields %}
-      {% if f == "account" %}
-        <select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
-      {% else %}<input name="in_{{ f }}" placeholder="{{ f }}" size="40">{% endif %}
+      {% if f == "account" %}<select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
+      {% else %}<input name="in_{{ f }}" placeholder="{{ f }}" style="min-width:240px">{% endif %}
     {% endfor %}
-    <button>Start</button>
+    <button class="pri">{{ icon("play") }} Start</button>
   </form>
 </div>
-{% else %}<p class="muted">No workflows yet. A workflow chains your tasks, single tool calls, conditions, approvals and waits.</p>{% endfor %}
+{% else %}<div class="card empty">No workflows yet. <a href="/workflows/new">Create one</a> or copy one from the <a href="/library?kind=workflow">Library</a>.</div>{% endfor %}
 
 <h2>Workflow runs</h2>
-<div class="card"><table>
-  <tr><th>#</th><th>Workflow</th><th>Status</th><th>Now at</th></tr>
+<div class="lst">
   {% for r in wruns %}
-  <tr><td><a href="/workflow-runs/{{ r.id }}">{{ r.id }}</a></td><td>{{ names.get(r.workflow_id, "(deleted)") }}</td>
-      <td><span class="status">{{ r.status }}</span></td><td class="muted">{{ r.current or "" }}</td></tr>
-  {% else %}<tr><td colspan="4" class="muted">No workflow runs yet.</td></tr>{% endfor %}
-</table></div>
+  <a href="/workflow-runs/{{ r.id }}"><span class="mut sm" style="width:44px">#{{ r.id }}</span><span style="flex:1"><b>{{ names.get(r.workflow_id, "(deleted)") }}</b>
+    {% if r.input.account %}<span class="mut"> · {{ r.input.account }}</span>{% endif %}{% if r.current %}<span class="mut sm"> · at {{ r.current }}</span>{% endif %}</span>
+    <span class="mut sm">{{ (r.created_at | lt("%d %b %H:%M")) }}</span>{{ pill(r.status) }}</a>
+  {% else %}<div class="empty">No workflow runs yet.</div>{% endfor %}
+</div>
 {% endblock %}

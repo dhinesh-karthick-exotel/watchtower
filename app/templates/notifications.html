@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% from "_macros.html" import icon %}{% block body %}
+<div class="head"><div><h1>Notifications</h1><div class="sub">Also shown on your Mac and in Google Chat if you turned them on in <a href="/settings#notifications">Settings</a>.</div></div></div>
+<div class="lst">
+{% for n in rows %}
+  <a href="{{ n.link or '#' }}">{{ icon("approvals" if n.kind == "approval" else "alert" if n.kind == "failed" else "chat" if n.kind == "reply" else "bell") }}
+    <span style="flex:1">{% if not n.read_at %}<b>{{ n.title }}</b>{% else %}{{ n.title }}{% endif %}
+    {% if n.body %}<br><span class="mut sm">{{ n.body }}</span>{% endif %}</span>
+    <span class="mut sm">{{ (n.created_at | lt("%d %b %H:%M")) }}</span></a>
+{% else %}<div class="empty">No notifications yet.</div>{% endfor %}
+</div>
+{% endblock %}

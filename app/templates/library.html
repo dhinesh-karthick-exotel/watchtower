@@ -1,0 +1,22 @@
+{% extends "base.html" %}{% block body %}
+<div class="head"><div><h1>Library</h1><div class="sub">Tasks, workflows and skills your colleagues shared. Copy one to make it yours, then change what you like.</div></div></div>
+<form class="row wrap" style="margin-bottom:14px">
+  <input name="q" value="{{ q }}" placeholder="Search the library" style="flex:1;min-width:240px">
+  <select name="kind"><option value="">Everything</option>{% for k in ["task", "workflow", "skill"] %}<option value="{{ k }}" {% if kind == k %}selected{% endif %}>{{ k | capitalize }}s</option>{% endfor %}</select>
+  <button>Search</button></form>
+<div class="grid2">
+{% for i in items %}{% set st = stats[i.id] %}
+  <a class="card stat" href="/library/{{ i.id }}" style="margin:0">
+    <div class="row"><span class="pill p-{{ 'blu' if i.kind == 'task' else 'pur' if i.kind == 'workflow' else 'gry' }}">{{ i.kind | capitalize }}</span>
+      <b style="font-size:15px;display:inline;margin:0">{{ i.name }}</b></div>
+    <p class="mut sm" style="margin:6px 0">{{ i.description[:160] }}{% if i.description | length > 160 %}…{% endif %}</p>
+    <span>by {{ authors.get(i.author_id, "?") }} · v{{ i.version }}
+      {% if st.rating %} · ★ {{ st.rating }} ({{ st.ratings }}){% endif %}
+      {% if st.runs %} · {{ st.runs }} runs{% endif %}
+      {% if st.success is not none %} · {{ (st.success * 100) | round | int }}% success{% endif %}
+      {% if st.minutes_saved %} · {{ st.minutes_saved }} min saved{% endif %}
+      {% if st.copies %} · {{ st.copies }} copies{% endif %}</span>
+  </a>
+{% else %}<div class="card empty" style="grid-column:1/-1">Nothing{{ " matches" if q or kind }} yet. Publish one from a task, workflow or skill page.</div>{% endfor %}
+</div>
+{% endblock %}

@@ -9,6 +9,7 @@ logged step by step. People use it in the web app or by chatting with Claude (de
 | [docs/PRODUCT.md](docs/PRODUCT.md) | What it does, safety promises, how we test it with real work |
 | [docs/SETUP.md](docs/SETUP.md) | Setting up a laptop (one command), hosting the app, admin |
 | [docs/TECHNICAL.md](docs/TECHNICAL.md) | Architecture, components, what's done and pending |
+| [docs/TEST-PLAN.md](docs/TEST-PLAN.md) | Step-by-step checks for a full product test |
 
 Quick start for a teammate: sign in to the app, **Settings → Get my setup command**, paste it in Terminal.
 
@@ -22,23 +23,28 @@ app/        central server: FastAPI, database, web screens
   services.py     core logic: pairing, claim, approvals, waits, leases
   runner_api.py   endpoints the runner calls (/runner/v1/...)
   workflows.py    workflow checks and step engine
+  triggers.py     schedules, webhooks (/hooks/<secret>), new-email triggers
+  notify.py       notifications (bell, Mac, Google Chat)
+  library.py      shared library, run feedback, stats
+  examples.py     example tasks and workflows (`python -m app.seed examples`)
   chat_api.py     /mcp endpoint: Claude chat can list, start and follow work (no approving)
   oauth.py        claude.ai sign-in for the web connector (OAuth 2.1 + PKCE)
   install.py, install.sh   one-command laptop setup and runner download
   admin.py        users, accounts, tool access, runners; `python -m app.admin create`
   knowledge.py, embeddings.py   uploads, links (public addresses only), chunks, hybrid search
-  ui.py, ui_build.py, ui_workflows.py, templates/   web screens
+  ui*.py, templates/   web screens (one stylesheet in base.html, no JavaScript framework)
   seed.py         demo users, accounts and task
 runner/     runs on each laptop
-  __main__.py     pair / run / check / status / mode / mcp / desktop-config / mock-reply
+  __main__.py     pair / run / check / status / mode / mcp / desktop-config / mock-reply / mock-email
+  watch.py        between runs: Gmail checks for email triggers, reply checks, Mac and Chat alerts
   engine.py       provider-neutral: permissions, approvals, waiting, notes, step log
   tools.py        our own tools (sf CLI, platform) and a mock for every tool
   chat_bridge.py  local MCP bridge used by the Claude desktop app and terminal
   desktop_config.py   adds Watchtower to the Claude desktop app settings
   providers/      base.py (run_task interface), claude_agent.py (Agent SDK),
                   claude_connectors.py (finds this user's claude.ai connectors), fake.py (tests)
-tests/      130 tests (pytest), never call Claude
-docs/       PRODUCT.md, SETUP.md, TECHNICAL.md
+tests/      150 tests (pytest), never call Claude
+docs/       PRODUCT.md, SETUP.md, TECHNICAL.md, TEST-PLAN.md
 ```
 
 ## How a run flows
@@ -81,6 +87,15 @@ The app only moves the workflow forward; each task or tool step is a normal run 
 A workflow run keeps a copy of its steps, so editing the workflow doesn't change runs already going.
 A failed or cancelled step ends the workflow. A condition that loops is stopped after 60 steps.
 Placeholders are plain text substitution, never code, and outputs reach the next task as input data.
+
+## Triggers, notifications, library
+
+- **Triggers** start a task or workflow: on a schedule (`APP_TIMEZONE`), from a webhook, or when a matching
+  email arrives (the laptop checks Gmail every `EMAIL_CHECK_MINUTES`, default 5; old emails never start runs).
+- **Notifications**: approvals needed, failures, no reply. Bell in the app, Mac notification, optional Google
+  Chat message to your own space. Reply waits on real Chat/Gmail threads are read every `REPLY_CHECK_MINUTES`.
+- **Library**: publish a frozen copy, others copy it (tasks bring their skills; workflows bring their tasks),
+  rate and comment. "How did it go?" on each run feeds success rate and time saved.
 
 ## Claude chat
 

@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block body %}
-<h2>Knowledge</h2>
+<div class="head"><h1>Knowledge</h1></div>
 <div class="card">
   <ul>{% for c in collections %}<li><a href="/knowledge/{{ c.id }}">{{ c.name }}</a></li>{% else %}
   <li class="muted">No collections yet.</li>{% endfor %}</ul>

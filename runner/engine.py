@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from runner import local_state
+from runner.watch import MockReader, is_mine, mac_notify_async, newer
 from runner.client import AppClient
 from runner.providers.base import Provider, TaskResult
 from runner.tools import (ToolError, availability, check_account, is_external, mock_post, mock_read_thread, run_local,
@@ -194,7 +195,8 @@ class ToolHost:
 
     async def _wait(self, args: dict) -> str:
         deadline = utcnow() + timedelta(hours=float(args["deadline_hours"]))
-        await self.client.wait(self.run_id, P.WaitIn(channel="mock" if self.engine.mock else "chat",
+        channel = "mock" if self.engine.mock else ("gmail" if args.get("channel") == "gmail" else "chat")
+        await self.client.wait(self.run_id, P.WaitIn(channel=channel,
                                                      thread=args["thread"], deadline_iso=deadline.isoformat(),
                                                      on_timeout=args["on_timeout"], asked=args["asked"]))
         self.summary["people_asked"].append(args["asked"])
@@ -204,10 +206,12 @@ class ToolHost:
 
 class Engine:
     def __init__(self, client: AppClient, providers: dict[str, Provider], mock: bool = True,
-                 connected: set[str] | None = None):
+                 connected: set[str] | None = None, reader=None, notifier=None):
         self.client, self.providers, self.mock = client, providers, mock
         self.connected = connected or set()  # names of connected claude.ai connectors (live mode)
         self.current_run_id: int | None = None
+        self.reader = reader or MockReader()  # reads Gmail / Chat between runs (runner/watch.py)
+        self.notifier = notifier or mac_notify_async  # shows a Mac notification
 
     def available(self, tool_id: str) -> bool:
         return availability(tool_id, self.mock, self.connected)[0]
@@ -253,7 +257,11 @@ class Engine:
         if r.kind == "action":
             parts.append(await self._after_decision(host, r))
         elif r.kind == "reply":
-            if r.timed_out:
+            if r.timed_out and r.remind:
+                parts.append("Nobody replied before the deadline. Send ONE short, polite reminder in the same "
+                             "thread with the same tool you used to ask, then call wait_for_reply again with the "
+                             "same thread and on_timeout 'continue'.")
+            elif r.timed_out:
                 parts.append("Nobody replied before the deadline. Continue without the reply.")
             else:
                 host.summary["replies"].append({"from": r.reply_from, "text": r.reply_text})
@@ -302,15 +310,51 @@ class Engine:
     # ---------- waiting: the runner checks threads ----------
     async def check_waits(self):
         for w in await self.client.waits():
-            replies = mock_read_thread(w.thread, w.since_iso) if w.channel == "mock" else []
+            if w.channel == "mock":
+                replies = mock_read_thread(w.thread, w.since_iso)
+            elif w.due:  # live threads: read at most every REPLY_CHECK_MINUTES (set on the app)
+                try:
+                    msgs = await self.reader.read_thread(w.channel, w.thread, w.since_iso)
+                except Exception as e:  # keep waiting; try again next time
+                    print(f"Could not read thread for run #{w.run_id}: {e}")
+                    msgs = []
+                await self.client.wait_checked(w.run_id)
+                replies = [m for m in msgs if newer(str(m.get("at", "")), w.since_iso)
+                           and not is_mine(str(m.get("from", "")), w.me)]
+            else:
+                replies = []
             if replies:
-                text = "\n".join(f"{m['from']}: {m['text']}" for m in replies)
-                await self.client.reply(w.run_id, P.ReplyIn(text=text, sender=replies[-1]["from"]))
+                text = "\n".join(f"{m.get('from')}: {m.get('text')}" for m in replies)
+                await self.client.reply(w.run_id, P.ReplyIn(text=text[:8000], sender=str(replies[-1].get("from"))))
             elif datetime.fromisoformat(w.deadline_iso) < utcnow():
                 await self._timeout(w)
 
+    async def check_email_triggers(self):
+        for t in await self.client.email_triggers():
+            try:
+                found = P.EmailsFoundIn(emails=await self.reader.search_emails(t.query))
+            except Exception as e:
+                found = P.EmailsFoundIn(error=f"Gmail check failed: {e}")
+            await self.client.emails_found(t.id, found)
+
+    async def deliver_notifications(self):
+        mac = await self.client.take_notifications("mac")
+        for n in mac.items:
+            await self.notifier(n.title, n.body)
+        chat = await self.client.take_notifications("chat")
+        if chat.items and chat.chat_space:
+            text = "\n".join(f"*{n.title}*" + (f" — {n.body}" if n.body else "") + (f"\n{n.url}" if n.url else "")
+                             for n in chat.items)
+            try:
+                await self.reader.send_chat(chat.chat_space, "Watchtower:\n" + text)
+            except Exception as e:
+                print(f"Could not post to Google Chat: {e}")
+
     async def _timeout(self, w: P.WaitOut):
-        if w.on_timeout == "remind" and not w.reminded:
+        if w.on_timeout == "remind" and not w.reminded and w.channel != "mock":
+            # Live: the agent sends the reminder itself, so the usual permission rules apply.
+            await self.client.reply(w.run_id, P.ReplyIn(timed_out=True, remind=True))
+        elif w.on_timeout == "remind" and not w.reminded:
             if w.channel == "mock":
                 mock_post(w.thread, "me", "Gentle reminder: could you reply to my question above?")
             span = datetime.fromisoformat(w.deadline_iso) - datetime.fromisoformat(w.since_iso)

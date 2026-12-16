@@ -1,21 +1,25 @@
+{% from "_macros.html" import pill %}
 <div class="card" data-status="{{ run.status }}">
-  <span class="status">{{ run.status }}</span>
-  {% if label %}<span class="waiting">{{ label }}</span>{% endif %}
-  {% if run.error %}<p style="color:#b91c1c">{{ run.error }}</p>{% endif %}
-  {% if run.output %}<h4>Result</h4><pre>{{ run.output.text if run.output.text is defined else (run.output | pretty) }}</pre>{% endif %}
-  {% if run.summary %}<h4>Running summary</h4><pre>{{ run.summary | pretty }}</pre>{% endif %}
+  <div class="row">{{ pill(run.status) }}{% if label %}<span class="waiting">{{ label }}</span>{% endif %}<span class="sp"></span>
+    <span class="mut sm">{% if run.tokens_out %}{{ "{:,}".format(run.tokens_in + run.cache_read_tokens + run.cache_write_tokens + run.tokens_out) }} tokens · {% endif %}{{ run.model if run.model is defined else "" }}</span></div>
+  {% if run.error %}<div class="err" style="margin-top:10px">{{ run.error }}</div>{% endif %}
+  {% if run.output %}<h4 style="margin-top:12px">Result</h4><pre>{{ run.output.text if run.output.text is defined else (run.output | pretty) }}</pre>{% endif %}
+  {% if run.summary %}<details><summary>Running summary</summary><pre>{{ run.summary | pretty }}</pre></details>{% endif %}
 </div>
 <div class="card">
-  <h4>Timeline</h4>
+  <h4>What happened</h4>
   {% for s in steps %}
   <div class="step {{ s.kind }}">
-    <span class="muted">{{ s.created_at.strftime("%d %b %H:%M:%S") }} · {{ s.kind }}{% if s.tool %} · {{ s.tool }}{% endif %}
-      {% if s.ms %} · {{ s.ms }} ms{% endif %}{% if s.approved_by %} · by {{ s.approved_by }}{% endif %}{% if s.model %} · {{ s.model }}{% endif %}</span>
-    {% if s.input %}<pre>in: {{ s.input | pretty }}</pre>{% endif %}
-    {% if s.output %}<pre>{{ s.output if s.output is string else (s.output | pretty) }}</pre>{% endif %}
+    <div><b>{{ {"tool": "Used a tool", "approval": "Approved", "status": "Status", "reply": "Reply received", "note": "Your note", "proposal": "Draft", "model": "Agent"}.get(s.kind, s.kind | capitalize) }}</b>
+      {% if s.tool %}<code>{{ s.tool }}</code>{% endif %}
+      <span class="meta">{{ (s.created_at | lt("%H:%M:%S")) }}{% if s.ms %} · {{ s.ms }} ms{% endif %}{% if s.approved_by %} · by {{ s.approved_by }}{% endif %}</span></div>
+    {% if s.input %}<details><summary>Input</summary><pre>{{ s.input | pretty }}</pre></details>{% endif %}
+    {% if s.output %}{% set out = s.output if s.output is string else (s.output | pretty) %}
+      {% if out | length > 600 %}<details><summary>Output ({{ out | length }} characters)</summary><pre>{{ out }}</pre></details>
+      {% else %}<pre>{{ out }}</pre>{% endif %}{% endif %}
   </div>
-  {% else %}<p class="muted">Nothing yet.</p>{% endfor %}
+  {% else %}<p class="mut">Nothing yet. {% if run.status == "queued" %}Waiting for your laptop to pick it up.{% endif %}</p>{% endfor %}
   {% for a in actions if a.status != "pending" %}
-  <p class="muted">Action #{{ a.id }} {{ a.tool }}: <b>{{ a.status }}</b>{% if a.status == "check_manually" %} — the runner stopped while doing this. It was not retried; please check it by hand.{% endif %}</p>
+  <p class="sm">Action #{{ a.id }} <code>{{ a.tool }}</code> {{ pill(a.status) }}{% if a.status == "check_manually" %} The runner stopped while doing this. It was not retried; please check it by hand.{% endif %}</p>
   {% endfor %}
 </div>

@@ -1,22 +1,114 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CSM Agent Engine</title>
+{% from "_macros.html" import icon %}
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Watchtower{% endblock %}</title>
 <style>
-  body { font-family: system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d2430; }
-  nav { background: #1d2430; padding: 10px 20px; } nav a { color: #fff; margin-right: 18px; text-decoration: none; }
-  main { max-width: 980px; margin: 20px auto; padding: 0 16px; }
-  .card { background: #fff; border: 1px solid #e1e4ea; border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
-  table { width: 100%; border-collapse: collapse; } td, th { text-align: left; padding: 6px; border-bottom: 1px solid #eee; }
-  .status { padding: 2px 8px; border-radius: 10px; background: #eef; font-size: 13px; }
-  .waiting { color: #b45309; font-weight: 600; }
-  pre { background: #f3f4f6; padding: 8px; border-radius: 6px; white-space: pre-wrap; font-size: 12px; margin: 4px 0; }
-  textarea { width: 100%; font-family: monospace; } input, select, button { padding: 5px 8px; margin: 2px; }
-  .step { border-left: 3px solid #cbd5e1; padding: 4px 10px; margin: 6px 0; }
-  .step.approval, .step.reply { border-color: #16a34a; } .step.status { border-color: #6366f1; }
-  .muted { color: #6b7280; font-size: 13px; }
-</style></head>
+  :root { --bg:#f6f6f4; --surface:#fff; --border:#e6e4df; --border-strong:#d3d0c9; --text:#1c1b19; --mut:#6b6a66;
+    --accent:#4338ca; --accent-bg:#eef0ff; --amb:#a14f00; --amb-bg:#fff3df; --grn:#196c2e; --grn-bg:#e5f5e9;
+    --red:#b42318; --red-bg:#fdeceb; --pur:#6b3fa0; --pur-bg:#f3ecfb; --gry-bg:#efeeeb; --radius:8px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; background:var(--bg); color:var(--text); }
+  a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+  .shell { display:grid; grid-template-columns:224px minmax(0,1fr); min-height:100vh; }
+  .nav { background:var(--surface); border-right:1px solid var(--border); padding:16px 10px; display:flex; flex-direction:column; gap:2px; position:sticky; top:0; height:100vh; overflow:auto; }
+  .brand { font-weight:650; font-size:15px; padding:4px 10px 14px; display:flex; align-items:center; gap:8px; }
+  .brand i { width:22px; height:22px; border-radius:6px; background:linear-gradient(135deg,#4338ca,#7c3aed); display:inline-block; }
+  .nav a { display:flex; align-items:center; gap:10px; padding:7px 10px; border-radius:var(--radius); color:var(--mut); font-weight:500; }
+  .nav a:hover { background:#f1f0ec; text-decoration:none; color:var(--text); }
+  .nav a.on { background:var(--accent-bg); color:var(--accent); }
+  .nav .count { margin-left:auto; background:var(--amb-bg); color:var(--amb); border-radius:10px; font-size:11px; padding:0 7px; font-weight:600; }
+  .nav .sec { font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#9a988f; padding:14px 10px 4px; }
+  .nav .foot { margin-top:auto; font-size:12px; color:var(--mut); padding:10px 10px 0; border-top:1px solid var(--border); }
+  .nav .foot a { display:inline; padding:0; color:var(--accent); }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; background:#b9b6ad; }
+  .dot.on { background:#22a04b; }
+  .ic { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; flex:none; }
+  main { padding:26px 34px 60px; max-width:1120px; width:100%; }
+  h1 { font-size:22px; margin:0; font-weight:650; } h2 { font-size:16px; margin:26px 0 10px; } h3 { font-size:15px; margin:0 0 10px; } h4 { margin:0 0 8px; font-size:14px; }
+  .head { display:flex; align-items:center; gap:12px; margin-bottom:18px; flex-wrap:wrap; } .head .sub { color:var(--mut); font-size:13px; }
+  .card { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:14px 16px; margin:0 0 12px; }
+  .card.approval { border-left:3px solid #f0a42b; }
+  .row { display:flex; align-items:center; gap:8px; } .row.wrap { flex-wrap:wrap; } .sp { flex:1; }
+  .grid4 { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin-bottom:18px; }
+  .grid2 { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+  .stat { background:var(--surface); border:1px solid var(--border); border-radius:12px; padding:12px 14px; color:var(--text); display:block; }
+  a.stat:hover { text-decoration:none; border-color:var(--border-strong); }
+  .stat span { color:var(--mut); font-size:12px; } .stat b { display:block; font-size:24px; font-weight:600; margin-top:2px; }
+  .pill, .status { display:inline-block; font-size:11.5px; font-weight:600; padding:2px 9px; border-radius:20px; white-space:nowrap; background:var(--gry-bg); color:var(--mut); }
+  .p-amb { background:var(--amb-bg); color:var(--amb); } .p-grn { background:var(--grn-bg); color:var(--grn); }
+  .p-blu { background:var(--accent-bg); color:var(--accent); } .p-red { background:var(--red-bg); color:var(--red); }
+  .p-pur { background:var(--pur-bg); color:var(--pur); } .p-gry { background:var(--gry-bg); color:var(--mut); }
+  .mut, .muted { color:var(--mut); } .sm, .muted { font-size:13px; } .mono, code { font-family:var(--mono); font-size:12px; }
+  code { background:var(--gry-bg); padding:1px 5px; border-radius:4px; }
+  .waiting { color:var(--amb); font-weight:600; font-size:13px; }
+  .err { background:var(--red-bg); color:var(--red); border-radius:var(--radius); padding:10px 12px; margin-bottom:12px; }
+  .ok { background:var(--grn-bg); color:var(--grn); border-radius:var(--radius); padding:10px 12px; margin-bottom:12px; }
+  .lst { background:var(--surface); border:1px solid var(--border); border-radius:12px; overflow:hidden; margin-bottom:12px; }
+  .lst > div, .lst > a { display:flex; align-items:center; gap:10px; padding:10px 14px; border-bottom:1px solid var(--border); color:var(--text); }
+  .lst > a:hover { background:#faf9f7; text-decoration:none; }
+  .lst > :last-child { border-bottom:0; }
+  .empty { color:var(--mut); padding:18px; text-align:center; }
+  table { width:100%; border-collapse:collapse; } td, th { text-align:left; padding:8px 6px; border-bottom:1px solid var(--border); vertical-align:top; }
+  th { font-size:12px; color:var(--mut); font-weight:600; }
+  input, select, textarea, button { font:inherit; font-size:13.5px; border:1px solid var(--border-strong); border-radius:var(--radius); padding:6px 10px; background:#fff; color:var(--text); margin:2px 0; }
+  textarea { width:100%; } textarea.mono { font-family:var(--mono); font-size:12px; }
+  input:focus, select:focus, textarea:focus { outline:2px solid #c7cbff; border-color:var(--accent); }
+  button { cursor:pointer; background:#fff; font-weight:500; white-space:nowrap; } button:hover { background:#f4f3ef; }
+  button.pri { background:var(--accent); color:#fff; border-color:var(--accent); } button.pri:hover { background:#3730a3; }
+  button.danger { color:var(--red); } button.link { border:0; background:none; color:var(--accent); padding:0; }
+  .wide { width:100%; }
+  .fields { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
+  .fld { display:grid; grid-template-columns:110px 1fr; gap:10px; align-items:start; }
+  .fld > span { color:var(--mut); font-size:12.5px; padding-top:7px; }
+  .fld input { width:100%; }
+  .ro[readonly] { background:#faf9f7; border-color:transparent; }
+  pre { background:#f6f5f2; border-radius:var(--radius); padding:10px; white-space:pre-wrap; font-family:var(--mono); font-size:12px; margin:6px 0; max-height:420px; overflow:auto; }
+  .step { border-left:2px solid var(--border-strong); padding:2px 0 12px 16px; margin-left:6px; position:relative; }
+  .step::before { content:""; position:absolute; left:-7px; top:5px; width:8px; height:8px; border-radius:50%; background:#fff; border:2px solid var(--border-strong); }
+  .step.approval::before, .step.reply::before { border-color:#22a04b; } .step.status::before { border-color:var(--accent); }
+  .step.proposal::before { border-color:var(--pur); } .step.note::before { border-color:#f0a42b; }
+  .step .meta { color:var(--mut); font-size:12px; }
+  details summary { cursor:pointer; color:var(--mut); font-size:12px; }
+  .tabs { display:flex; gap:4px; border-bottom:1px solid var(--border); margin-bottom:14px; }
+  .tabs a { padding:8px 12px; color:var(--mut); border-bottom:2px solid transparent; font-weight:500; }
+  .tabs a.on { color:var(--accent); border-color:var(--accent); } .tabs a:hover { text-decoration:none; color:var(--text); }
+  .stars button { border:0; background:none; font-size:20px; padding:0 2px; color:#d3d0c9; } .stars button.on { color:#f0a42b; }
+  label { font-size:13px; } .inl { display:inline-flex; align-items:center; gap:6px; }
+  .hint { background:var(--accent-bg); border-radius:var(--radius); padding:10px 12px; font-size:13px; margin-bottom:12px; }
+  @media (max-width: 860px) { .shell { grid-template-columns:1fr; } .nav { position:static; height:auto; flex-direction:row; flex-wrap:wrap; } .nav .sec, .nav .foot { display:none; } .grid4, .grid2 { grid-template-columns:repeat(2,1fr); } main { padding:18px; } }
+</style>
+<script>
+  function unlock(btn) { const f = btn.closest("form"); f.querySelectorAll(".ro").forEach(e => e.removeAttribute("readonly")); const first = f.querySelector(".ro"); if (first) first.focus(); btn.textContent = "Editing…"; btn.disabled = true; }
+</script>
+</head>
 <body>
-{% if user %}<nav><a href="/">Tasks &amp; runs</a><a href="/workflows">Workflows</a><a href="/skills">Skills</a><a href="/knowledge">Knowledge</a><a href="/settings">Settings</a>{% if user.is_admin %}<a href="/admin">Admin</a>{% endif %}
-<a href="/logout" style="float:right">{{ user.name }} · log out</a></nav>{% endif %}
-<main>{% block body %}{% endblock %}</main>
+{% if user %}
+<div class="shell">
+<nav class="nav">
+  <div class="brand"><i></i>Watchtower</div>
+  <a href="/" class="{{ 'on' if active == 'home' }}">{{ icon("home") }}Home</a>
+  <a href="/approvals" class="{{ 'on' if active == 'approvals' }}">{{ icon("approvals") }}Approvals{% if nav and nav.approvals %}<span class="count">{{ nav.approvals }}</span>{% endif %}</a>
+  <a href="/runs" class="{{ 'on' if active == 'runs' }}">{{ icon("runs") }}Runs</a>
+  <div class="sec">Build</div>
+  <a href="/tasks" class="{{ 'on' if active == 'tasks' }}">{{ icon("tasks") }}Tasks</a>
+  <a href="/workflows" class="{{ 'on' if active in ('workflows', 'workflow-runs') }}">{{ icon("workflows") }}Workflows</a>
+  <a href="/triggers" class="{{ 'on' if active == 'triggers' }}">{{ icon("triggers") }}Triggers</a>
+  <a href="/skills" class="{{ 'on' if active == 'skills' }}">{{ icon("skills") }}Skills</a>
+  <a href="/knowledge" class="{{ 'on' if active == 'knowledge' }}">{{ icon("knowledge") }}Knowledge</a>
+  <a href="/library" class="{{ 'on' if active == 'library' }}">{{ icon("library") }}Library</a>
+  <div class="sec">You</div>
+  <a href="/notifications" class="{{ 'on' if active == 'notifications' }}">{{ icon("bell") }}Notifications{% if nav and nav.unread %}<span class="count">{{ nav.unread }}</span>{% endif %}</a>
+  <a href="/settings" class="{{ 'on' if active == 'settings' }}">{{ icon("settings") }}Settings</a>
+  {% if user.is_admin %}<a href="/admin" class="{{ 'on' if active == 'admin' }}">{{ icon("admin") }}Admin</a>{% endif %}
+  <div class="foot">
+    {% if nav and nav.online %}<span class="dot on"></span>Your laptop is online
+    {% elif nav and nav.paired %}<span class="dot"></span>Your laptop is offline
+    {% else %}<span class="dot"></span><a href="/settings">Set up your laptop</a>{% endif %}
+    <div style="margin-top:6px">{{ user.name }} · <a href="/logout">Sign out</a></div>
+  </div>
+</nav>
+{% endif %}
+<main {% if not user %}style="margin:0 auto"{% endif %}>{% block body %}{% endblock %}</main>
+{% if user %}</div>{% endif %}
 </body></html>

@@ -35,7 +35,11 @@ background and comes back for a decision only when needed.
 | **Tasks** | Describe work once; pick exactly which tools it may use and how strictly (read only, draft only, ask me first, or automatic for low-risk things like Chat to colleagues and Jira comments) |
 | **Runs** | Start a task; watch each step live; add a note the agent reads at its next step; cancel; resume after an interruption |
 | **Approvals** | See the exact email or update before it happens; edit it; approve or reject. Customer emails and Salesforce changes always need approval |
-| **Asking colleagues and waiting** | The agent can message a colleague and wait for the reply (with a deadline), then continue |
+| **Asking colleagues and waiting** | The agent can message a colleague in Chat or email and wait for the reply (checked every 5 minutes, with a deadline and an optional reminder), then continue |
+| **Triggers** | Run things without pressing Run: every weekday at 9:00 (optionally once per account), when a customer emails, or when another system calls a link |
+| **Notifications** | A Mac notification and/or a Google Chat message when something needs you; a bell in the app |
+| **Library** | Share tasks, workflows and skills with the team; copy, rate and comment. See success rate and time saved |
+| **"How did it go?"** | Rate each finished run (right / partly / no, edits needed, minutes saved) so we can measure value |
 | **Workflows** | Chain steps: run a task, call one tool, check a condition ("usage dropped more than 20%?"), wait for approval, wait some hours. Later steps use earlier results |
 | **Skills** | Reusable how-tos ("how we write a renewal email") attached to tasks |
 | **Knowledge** | Upload PDFs, Word files or links (playbooks, pricing, product docs). The agent searches them by meaning and cites the page |
@@ -53,11 +57,9 @@ background and comes back for a decision only when needed.
 
 ## Coming next
 
-1. Testing with our real day-to-day work (see below), then improving tasks and prompts based on results.
-2. Triggers: run on a schedule (every Monday) or when an email or chat message arrives.
-3. A shared library of tasks, skills and workflows for the team.
-4. Notifications when something needs your approval.
-5. A cleaner design, and moving the app to a proper server with HTTPS so Claude on the web can use it too.
+1. Testing with our real day-to-day work (see `docs/TEST-PLAN.md` and below), then improving tasks and prompts.
+2. Moving the app to a proper server with HTTPS so Claude on the web can use it too.
+3. Windows and Linux laptops.
 
 ## Help us test: list your day-to-day activities
 

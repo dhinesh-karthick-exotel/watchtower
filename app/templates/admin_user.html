@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block body %}
 <p><a href="/admin">← All users</a></p>
-<h2>{{ target.name }} <span class="muted">{{ target.email }}</span></h2>
-{% if error %}<div class="card waiting">{{ error }}</div>{% endif %}
+<div class="head"><h1>{{ target.name }}</h1><span class="mut">{{ target.email }}</span></div>
+{% if error %}<div class="err">{{ error }}</div>{% endif %}
 <div class="card">
   <h3>Access</h3>
   <table>
@@ -21,10 +21,13 @@
 </div>
 <div class="card">
   <h3>Accounts they work on</h3>
-  <p class="muted">They can only start runs for these accounts.</p>
+  <p class="muted">They can only start runs for these accounts. Email domains let new-email triggers find the account from the sender.</p>
   <table>
     {% for a in accounts %}
-    <tr><td>{{ a.name }}</td><td><form method="post" action="/admin/users/{{ target.id }}/accounts/{{ a.id }}/remove"><button>Remove</button></form></td></tr>
+    <tr><td>{{ a.name }}</td>
+      <td><form method="post" action="/admin/users/{{ target.id }}/accounts/{{ a.id }}/domains" class="row">
+        <input name="domains" value="{{ a.email_domains }}" placeholder="Email domains, e.g. acme.com" style="width:240px"><button>Save</button></form></td>
+      <td><form method="post" action="/admin/users/{{ target.id }}/accounts/{{ a.id }}/remove"><button class="danger">Remove</button></form></td></tr>
     {% else %}<tr><td class="muted">No accounts yet.</td></tr>{% endfor %}
   </table>
   <form method="post" action="/admin/users/{{ target.id }}/accounts"><input name="name" placeholder="Account name" required><button>Add</button></form>

@@ -1,13 +1,14 @@
 """Core app logic, kept out of the HTTP layer so it is easy to test."""
 import hashlib
 import secrets
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app import knowledge
+from app.notify import notify
 from app.db import utcnow  # noqa: F401 (also used by the screens)
 from app.models import (Account, Action, ApiToken, KnowledgeCollection, Note, PairingCode, Run, Runner, RunStep, Skill, Task,
                         ToolDefault, User)
@@ -166,6 +167,13 @@ def run_task(db: Session, run: Run) -> Task:
 
 
 def run_title(db: Session, run: Run) -> str:
+    """The task name; for a workflow's tool step, the step's own name (the hidden one-tool task is not useful)."""
+    if run.workflow_run_id and run.step_id and (run.spec or {}).get("tool_step"):
+        from app.models import WorkflowRun
+        wr = db.get(WorkflowRun, run.workflow_run_id)
+        step = next((x for x in (wr.steps if wr else []) if x["id"] == run.step_id), None)
+        if step:
+            return f"{step['name']} ({step.get('tool', '')})"
     return run_task(db, run).name
 
 
@@ -237,6 +245,12 @@ def report(db: Session, run: Run, r: P.ReportIn):
         run.finished_at = utcnow()
     db.commit()
     app_step(db, run, "status", {"status": run.status, "error": run.error})
+    if run.status in ("failed", "interrupted") and not run.workflow_run_id:
+        notify(db, run.owner_id, run.status, f"Run {'failed' if run.status == 'failed' else 'stopped'}: "
+               f"{run_title(db, run)}", run.error[:300], f"/runs/{run.id}")
+    elif run.status == "interrupted":
+        notify(db, run.owner_id, "interrupted", f"Run stopped: {run_title(db, run)}", run.error[:300],
+               f"/runs/{run.id}")
     _workflow_step_ended(db, run)
 
 
@@ -299,7 +313,18 @@ def create_action(db: Session, run: Run, a: P.ActionIn) -> Action:
     db.add(action)
     run.status = "waiting_approval"
     db.commit()
+    notify(db, run.owner_id, "approval", f"Approval needed: {tool_label(a.tool)}",
+           f"{run_title(db, run)} · {account_of(run)}".strip(" ·"), f"/approvals#a{action.id}")
     return action
+
+
+def tool_label(tool_id: str) -> str:
+    info = BY_ID.get(tool_id)
+    return f"{info.description.split('.')[0]} ({tool_id})" if info else tool_id
+
+
+def account_of(run: Run) -> str:
+    return str((run.input or {}).get("account") or "") if isinstance(run.input, dict) else ""
 
 
 def decide_action(db: Session, user: User, action_id: int, approve: bool,
@@ -373,11 +398,26 @@ def register_wait(db: Session, run: Run, w: P.WaitIn):
 
 
 def list_waits(db: Session, runner: Runner) -> list[P.WaitOut]:
+    from app.triggers import minutes_setting
     runs = db.scalars(select(Run).where(Run.runner_id == runner.id, Run.status == "waiting_reply")).all()
+    every = timedelta(minutes=minutes_setting("REPLY_CHECK_MINUTES"))
+    user = db.get(User, runner.user_id)
+
+    def due(w: dict) -> bool:
+        checked = w.get("checked_iso")
+        return w["channel"] == "mock" or not checked or datetime.fromisoformat(checked) <= utcnow() - every
+
     return [P.WaitOut(run_id=r.id, channel=r.wait["channel"], thread=r.wait["thread"],
                       since_iso=r.wait["since_iso"], deadline_iso=r.wait["deadline_iso"],
-                      on_timeout=r.wait["on_timeout"], reminded=r.wait.get("reminded", False))
+                      on_timeout=r.wait["on_timeout"], reminded=r.wait.get("reminded", False),
+                      due=due(r.wait), me=[user.email, user.name])
             for r in runs if r.wait]
+
+
+def wait_checked(db: Session, run: Run):
+    if run.wait:
+        run.wait = {**run.wait, "checked_iso": utcnow().isoformat()}
+        db.commit()
 
 
 def mark_reminded(db: Session, run: Run, new_deadline_iso: str):
@@ -389,10 +429,15 @@ def post_reply(db: Session, run: Run, r: P.ReplyIn):
     if run.status != "waiting_reply":
         raise HTTPException(409, "Run is not waiting for a reply")
     run.status = "queued"
-    run.resume = {"kind": "reply", "reply_text": r.text, "reply_from": r.sender, "timed_out": r.timed_out}
+    run.resume = {"kind": "reply", "reply_text": r.text, "reply_from": r.sender, "timed_out": r.timed_out,
+                  "remind": r.remind}
+    asked = (run.wait or {}).get("asked") or "your colleague"
     run.wait = None
     db.commit()
     app_step(db, run, "reply", {"from": r.sender, "text": r.text, "timed_out": r.timed_out})
+    if r.timed_out:
+        notify(db, run.owner_id, "no_reply", f"No reply from {asked}: {run_title(db, run)}",
+               "The deadline passed. The agent carries on as the task says.", f"/runs/{run.id}")
 
 
 # ---------- background sweep ----------
@@ -406,6 +451,9 @@ def sweep_leases(db: Session) -> int:
         for a in db.scalars(select(Action).where(Action.run_id == run.id, Action.status == "executing")):
             a.status = "check_manually"
     db.commit()
+    for run in stale:
+        notify(db, run.owner_id, "interrupted", f"Run interrupted: {run_title(db, run)}",
+               "The laptop stopped during this run. Open it and press Resume.", f"/runs/{run.id}")
     return len(stale)
 
 

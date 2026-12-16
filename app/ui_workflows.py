@@ -20,8 +20,14 @@ def workflows_home(request: Request, error: str = "", user=Depends(user_dep), db
     wfs = db.scalars(select(Workflow).where(Workflow.owner_id == user.id).order_by(Workflow.id)).all()
     wruns = db.scalars(select(WorkflowRun).where(WorkflowRun.owner_id == user.id)
                        .order_by(WorkflowRun.id.desc()).limit(50)).all()
+    from app import library as L
+    from app.models import Trigger
+    trig = {}
+    for t in db.scalars(select(Trigger).where(Trigger.owner_id == user.id, Trigger.target_type == "workflow")):
+        trig[t.target_id] = trig.get(t.target_id, 0) + 1
     return page(request, "workflows.html", user=user, workflows=wfs, wruns=wruns, error=error,
-                names={w.id: w.name for w in wfs}, accounts=S.user_accounts(db, user.id))
+                names={w.id: w.name for w in wfs}, accounts=S.user_accounts(db, user.id), triggers=trig,
+                published={w.id: L.published_for(db, "workflow", w.id) for w in wfs})
 
 
 def _js(value) -> str:
@@ -82,7 +88,8 @@ async def workflow_start(wf_id: int, request: Request, user=Depends(user_dep), d
 def wrun_context(db, user, wr_id):
     wr = W.own_wrun(db, user, wr_id)
     runs = {r.id: r for r in db.scalars(select(Run).where(Run.workflow_run_id == wr.id))}
-    return dict(user=user, wr=wr, wf=db.get(Workflow, wr.workflow_id), runs=runs,
+    from app import library as L
+    return dict(user=user, wr=wr, feedback=L.feedback_for(db, user, wr=wr), wf=db.get(Workflow, wr.workflow_id), runs=runs,
                 labels={rid: S.waiting_label(db, r) for rid, r in runs.items()},
                 text=W._as_text, task_names={t.id: t.name for t in db.scalars(
                     select(Task).where(Task.owner_id == user.id))})

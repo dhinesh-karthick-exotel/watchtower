@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% from "_macros.html" import pill %}{% block body %}
+<div class="head"><div><h1>Runs</h1><div class="sub">Everything your agents ran, newest first.</div></div></div>
+<div class="tabs">
+{% for v, t in [("", "All"), ("running", "Running"), ("waiting_approval", "Needs approval"), ("waiting_reply", "Waiting for reply"), ("done", "Done"), ("failed", "Failed"), ("interrupted", "Interrupted")] %}
+  <a href="/runs{{ '?status=' ~ v if v }}" class="{{ 'on' if status == v }}">{{ t }}</a>{% endfor %}
+</div>
+<div class="lst">
+{% for r in runs %}
+  <a href="/runs/{{ r.id }}"><span class="mut sm" style="width:44px">#{{ r.id }}</span>
+    <span style="flex:1"><b>{{ titles[r.id] }}</b>{% if r.input.account %} <span class="mut">· {{ r.input.account }}</span>{% endif %}
+    {% if r.workflow_run_id %}<span class="mut sm"> · in workflow #{{ r.workflow_run_id }}</span>{% endif %}
+    {% if r.trigger_id %}<span class="mut sm"> · by trigger</span>{% endif %}
+    {% if labels[r.id] %}<br><span class="waiting">{{ labels[r.id] }}</span>{% endif %}</span>
+    <span class="mut sm">{{ (r.created_at | lt("%d %b %H:%M")) }}</span>{{ pill(r.status) }}</a>
+{% else %}<div class="empty">No runs{{ " with this status" if status }}.</div>{% endfor %}
+</div>
+{% endblock %}

@@ -137,7 +137,7 @@ def test_tool_step_offers_only_that_tool_with_the_rendered_input(app):
     wr = wrun(app, wr_id)
     assert wr.status == "done" and wr.results["s1"]["output"] == {"text": "Globex: Growth plan"}
     page = browser(app, ASHA).get("/").text
-    assert "Workflow step: sf.get_account" in page
+    assert "Tool (sf.get_account)" in page  # the step name and its tool
 
 
 def test_tool_step_write_still_needs_approval(app):
