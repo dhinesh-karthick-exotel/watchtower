@@ -211,7 +211,8 @@ people's tasks, runs, skills or knowledge. First admin: `python -m app.admin cre
   removed columns need a rebuild (keep a backup) until Alembic is added.
 - Settings on the app server: `EMAIL_CHECK_MINUTES` and `REPLY_CHECK_MINUTES` (default 5; each check is a small
   Claude run on that person's plan), `APP_TIMEZONE` (default Asia/Kolkata) for schedules.
-- Salesforce tools resolve the account to its one record of type "Customer Account" (`SF_CUSTOMER_RECORD_TYPE`): exact name ignoring ©, * and case; else up from a PF/tenant or down from a group account of that name; else a unique partial match. Several matches are returned as an error listing them, never guessed. Opportunities and contacts are read by that account's Id.
+- Salesforce tools resolve the account to its one record of type "Customer Account" (`SF_CUSTOMER_RECORD_TYPE`): exact name ignoring ©, * and case; else up from a PF/tenant or down from a group account of that name; else a unique partial match. Several matches are returned as an error listing them, never guessed. Opportunities and contacts are read by that account's Id. `sf.get_account` also returns our health and revenue fields (`SF_ACCOUNT_FIELDS`); `sf.list_cases` summarizes support cases of the account and its sub-accounts (counts by priority, status and category, open cases, SLA breaches, repeated issues).
+- If a source fails or has no data, the agent is told to finish with what it has and list what was missing.
 - Errors from clicks and forms show a readable page with a way back; the runner, /mcp and webhooks still get JSON.
 - Tests: `.venv/bin/python -m pytest` (fast, no Claude). `tests/test_knowledge_accuracy.py` uses the real
   embedding model.

@@ -63,6 +63,13 @@ MOCK_CONTACTS = {
     "Globex": [{"Name": "Sam Ortiz", "Title": "CTO", "Email": "sam@globex.example"}],
     "Initech": [{"Name": "Bill L.", "Title": "Manager", "Email": "bill@initech.example"}],
 }
+MOCK_CASES = {
+    "Acme Corp": [{"CaseNumber": "00001", "Subject": "Calls dropping in IVR", "Status": "Open", "Priority": "P2",
+                   "IsClosed": False, "CreatedDate": "2026-12-10", "Issue_Category__c": "Voice"}],
+    "Globex": [],
+    "Initech": [{"CaseNumber": "00002", "Subject": "Outage on SMS route", "Status": "Open", "Priority": "P1",
+                 "IsClosed": False, "IsEscalated": True, "CreatedDate": "2026-12-01", "Issue_Category__c": "SMS"}],
+}
 MOCK_OPPS = {
     "Acme Corp": [{"Id": "006ACME0000000001", "Name": "Acme expansion", "StageName": "Negotiation",
                    "Amount": 30000, "CloseDate": "2026-12-20", "NextStep": "", "LastModifiedDate": "2026-10-01"}],
@@ -228,14 +235,60 @@ async def find_customer(name: str) -> dict:
     return _customer_ids[key]
 
 
+# Extra Account fields to read (custom ones in our org); set SF_ACCOUNT_FIELDS to change. Empty ones are dropped.
+ACCOUNT_FIELDS = os.environ.get("SF_ACCOUNT_FIELDS", "Account_Status__c, Customer_Health__c, Account_Health_Score__c, "
+                                "Annual_Revenue__c, Revenue_Growth__c, Last_Revenue_Date__c, Opportunity_Status__c, "
+                                "Account_Tier__c, Support_Churn_Risk__c")
+
+
 async def sf_get_account(a):
     c = await find_customer(a["account"])
-    rows = await sf_query("SELECT Id, Name, Type, Industry, AnnualRevenue, Owner.Name, "
+    extra = ", ".join(f.strip() for f in ACCOUNT_FIELDS.split(",") if re.fullmatch(r"\s*\w+\s*", f))
+    rows = await sf_query("SELECT Id, Name, Type, Industry, AnnualRevenue, Owner.Name, " + (extra + ", " if extra else "") +
                           "(SELECT Id FROM ChildAccounts LIMIT 200) FROM Account "
                           f"WHERE Id = {soql_str(c['Id'])}")
     row = rows[0]
     row["SubAccounts"] = len((row.pop("ChildAccounts", None) or {}).get("records", []))
-    return row
+    return {k: v for k, v in row.items() if v not in (None, "")}
+
+
+CASE_FIELDS = ("CaseNumber, Subject, Status, Priority, Type, IsClosed, IsEscalated, CreatedDate, ClosedDate, "
+               "Issue_Category__c, Issue_Sub_category__c, Is_Repeated_Issue__c, SLA_Breached__c")
+
+
+def summarize_cases(rows: list[dict], days: int) -> dict:
+    """Short, countable summary so the model reasons over facts, not 300 raw rows."""
+    from collections import Counter
+    flag = lambda r, f: str(r.get(f)).lower() in ("true", "yes", "1")
+    open_ = [r for r in rows if not r.get("IsClosed")]
+    pick = lambda r: {k: r.get(k) for k in ("CaseNumber", "Subject", "Status", "Priority", "CreatedDate",
+                                            "Issue_Category__c") if r.get(k) not in (None, "")}
+    return {"days": days, "total": len(rows), "open": len(open_),
+            "by_priority": dict(Counter(r.get("Priority") or "None" for r in rows).most_common()),
+            "by_status": dict(Counter(r.get("Status") or "None" for r in rows).most_common()),
+            "by_category": dict(Counter(r.get("Issue_Category__c") or "None" for r in rows).most_common(8)),
+            "escalated": sum(flag(r, "IsEscalated") for r in rows),
+            "repeated_issue": sum(flag(r, "Is_Repeated_Issue__c") for r in rows),
+            "sla_breached": sum(flag(r, "SLA_Breached__c") for r in rows),
+            "open_cases": [pick(r) for r in open_[:15]],
+            "recent": [pick(r) for r in rows[:15]],
+            "truncated": len(rows) >= 500}
+
+
+async def sf_list_cases(a):
+    c = await find_customer(a["account"])
+    days = max(1, min(int(a.get("days") or 90), 365))
+    i = soql_str(c["Id"])
+    try:
+        rows = await sf_query(f"SELECT {CASE_FIELDS} FROM Case WHERE (AccountId = {i} OR Account.ParentId = {i} "
+                              f"OR Account.Parent.ParentId = {i}) AND CreatedDate = LAST_N_DAYS:{days} "
+                              "ORDER BY CreatedDate DESC LIMIT 500")
+    except ToolError:  # an org without our custom case fields
+        rows = await sf_query(f"SELECT CaseNumber, Subject, Status, Priority, IsClosed, IsEscalated, CreatedDate "
+                              f"FROM Case WHERE (AccountId = {i} OR Account.ParentId = {i} OR "
+                              f"Account.Parent.ParentId = {i}) AND CreatedDate = LAST_N_DAYS:{days} "
+                              "ORDER BY CreatedDate DESC LIMIT 500")
+    return {"account": c["Name"], **summarize_cases(rows, days)}
 
 
 async def sf_list_opps(a):
@@ -273,6 +326,10 @@ async def sf_update_opp(a):
     await run_sf("data", "update", "record", "--sobject", "Opportunity", "--record-id", a["opportunity_id"],
                  "--values", values)
     return {"updated": a["opportunity_id"], "fields": a["fields"]}
+
+
+async def m_sf_cases(a):
+    return {"account": a["account"], **summarize_cases(MOCK_CASES.get(a["account"], []), int(a.get("days") or 90))}
 
 
 async def m_sf_update(a):
@@ -325,6 +382,7 @@ IMPLS: dict[str, Impl] = {
     "sf.get_account": Impl(ACCOUNT, _bind(sample, MOCK_ACCOUNTS), sf_get_account),
     "sf.list_opportunities": Impl(ACCOUNT, _bind(mock_list, MOCK_OPPS), sf_list_opps),
     "sf.list_contacts": Impl(ACCOUNT, _bind(mock_list, MOCK_CONTACTS), sf_list_contacts),
+    "sf.list_cases": Impl(obj({"account": S, "days": N}, ["account"]), m_sf_cases, sf_list_cases),
     "sf.update_opportunity": Impl(OPP_UPDATE, m_sf_update, sf_update_opp),
     # Sample data now, same interface later: identical in mock and live mode.
     "platform.get_usage_trend": Impl(ACCOUNT, _bind(sample, SAMPLE_USAGE), _bind(sample, SAMPLE_USAGE)),

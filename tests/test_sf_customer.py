@@ -75,3 +75,14 @@ def test_account_list_check_is_loose_but_still_strict_about_whose_account():
     assert args["account"] == "Meesho"
     with pytest.raises(T.ToolError):
         T.check_account(BY_ID["sf.get_account"], {"account": "Zomato"}, ["Meesho"])
+
+
+def test_cases_are_summarized_with_counts_and_open_ones():
+    rows = [{"CaseNumber": "1", "Subject": "Down", "Status": "Open", "Priority": "P1", "IsClosed": False,
+             "SLA_Breached__c": True, "Issue_Category__c": "Voice"},
+            {"CaseNumber": "2", "Subject": "Slow", "Status": "Closed", "Priority": "P3", "IsClosed": True,
+             "Is_Repeated_Issue__c": "Yes"}]
+    s = T.summarize_cases(rows, 90)
+    assert (s["total"], s["open"], s["sla_breached"], s["repeated_issue"]) == (2, 1, 1, 1)
+    assert s["by_priority"] == {"P1": 1, "P3": 1} and s["open_cases"][0]["CaseNumber"] == "1"
+    assert asyncio.run(T.m_sf_cases({"account": "Initech"}))["open"] == 1

@@ -36,6 +36,10 @@ TOOLS: list[ToolInfo] = [
              account_field="account"),
     ToolInfo("sf.list_opportunities", READ, "Salesforce", "Open opportunities for an account.", account_field="account"),
     ToolInfo("sf.list_contacts", READ, "Salesforce", "Contacts for an account.", account_field="account"),
+    ToolInfo("sf.list_cases", READ, "Salesforce",
+             "Support tickets (cases) for an account and its sub-accounts over the last N days: counts by "
+             "priority and status, open ones, repeated issues, SLA breaches and recent subjects.",
+             account_field="account"),
     ToolInfo("sf.update_opportunity", WRITE, "Salesforce",
              "Update an opportunity's stage, close date, amount or next step. Always needs approval.",
              account_field="account"),
