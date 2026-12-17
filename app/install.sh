@@ -71,6 +71,15 @@ fi
 logged_in && echo "Signed in to Claude." || echo "Not signed in yet. Run: \"$CLAUDE\" auth login   then run this setup again."
 
 say "5/7 Keep the runner running"
+# The background service starts with a bare PATH. Add the folders where this person's own shell finds
+# sf and node (often under nvm or a version manager), or Salesforce tools fail with "sf not found".
+find_dir() { p="$(command -v "$1" 2>/dev/null || "${SHELL:-/bin/zsh}" -lic "command -v $1" 2>/dev/null | tail -1)"; [ -n "$p" ] && [ -x "$p" ] && dirname "$p"; }
+EXTRA_PATH=""
+for tool in sf node; do d="$(find_dir "$tool" || true)"; case ":$EXTRA_PATH:" in *":$d:"*) ;; *) [ -n "$d" ] && EXTRA_PATH="$EXTRA_PATH$d:";; esac; done
+[ -n "$EXTRA_PATH" ] && echo "Salesforce CLI found in: ${EXTRA_PATH%:}" || echo "Salesforce CLI (sf) not found. Salesforce tools will be off until it is installed; then run this setup again."
+if [ -n "$EXTRA_PATH" ] && ! PATH="$EXTRA_PATH$PATH" sf config get target-org --json 2>/dev/null | grep -q '"value": *"[^"]'; then
+  echo "Salesforce has no default org. Run:  sf config set target-org <your org alias> --global   (see: sf org list)"
+fi
 if [ "$SERVICE" = 1 ] && [ "$(uname)" = "Darwin" ]; then
   PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
   mkdir -p "$HOME/Library/LaunchAgents"
@@ -82,7 +91,7 @@ if [ "$SERVICE" = 1 ] && [ "$(uname)" = "Darwin" ]; then
   <key>ProgramArguments</key><array><string>$PY</string><string>-m</string><string>runner</string><string>run</string></array>
   <key>WorkingDirectory</key><string>$WT</string>
   <key>EnvironmentVariables</key><dict>
-    <key>PATH</key><string>$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PATH</key><string>$EXTRA_PATH$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>

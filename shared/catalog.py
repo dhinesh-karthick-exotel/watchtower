@@ -5,6 +5,7 @@ Shared by the app (task editor) and the runner (enforcement). A tool not listed 
 Those run through the user's own claude.ai connectors (Gmail, Chat, Jira...) when MOCK_TOOLS=0.
 Connector tools that are not listed (trash, delete, share, labels, ...) can never be picked.
 """
+import re
 from dataclasses import dataclass
 
 from shared.permissions import DRAFT, READ, WRITE
@@ -89,3 +90,14 @@ TOOLS: list[ToolInfo] = [
 ]
 
 BY_ID = {t.id: t for t in TOOLS}
+
+
+def account_key(name) -> str:
+    """How account names are compared: case, spaces and Salesforce marks (©, *, ®) don't matter."""
+    return re.sub(r"[\s©®*]+", " ", str(name or "")).strip().casefold()
+
+
+def match_account(name, accounts: list[str]) -> str | None:
+    """The person's own account this name means, written the way their account list has it."""
+    key = account_key(name)
+    return next((a for a in accounts if account_key(a) == key), None) if key else None

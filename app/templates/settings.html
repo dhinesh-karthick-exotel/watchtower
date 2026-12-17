@@ -33,7 +33,7 @@
     <p class="mut sm" style="margin:0">Use a space only you are in (for example a DM with yourself or a small "Watchtower alerts" space). Find its id in the
     Chat link: <code>chat.google.com/room/<b>AAAA…</b></code> becomes <code>spaces/AAAA…</code>. Needs the Google Chat connector on in claude.ai.
     Messages are grouped, checked about every 15 seconds.</p>
-    <p><button class="pri">Save</button></p>
+    <p><button class="pri">Save</button>{% if saved == "notifications" %} <span style="color:var(--ok,#1a7f37);margin-left:8px">✓ Saved</span>{% endif %}</p>
   </form>
   <p class="mut sm">Laptops check Gmail for email triggers every {{ checks.email }} min and reply threads every {{ checks.reply }} min (set by your admin).</p>
 </div>

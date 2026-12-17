@@ -284,14 +284,14 @@ def resume(run_id: int, user=Depends(user_dep), db: Session = Depends(get_db)):
 
 
 @router.get("/settings", response_class=HTMLResponse)
-def settings(request: Request, code: str = "", error: str = "", user=Depends(user_dep), db: Session = Depends(get_db)):
+def settings(request: Request, code: str = "", error: str = "", saved: str = "", user=Depends(user_dep), db: Session = Depends(get_db)):
     runners = db.scalars(select(Runner).where(Runner.user_id == user.id).order_by(Runner.id)).all()
     mine = S.user_defaults(db, user.id)
     defaults = [(t, mine.get(t.id, "approval")) for t in TOOLS if not t.always_on]
     tokens = db.scalars(select(ApiToken).where(ApiToken.user_id == user.id, ApiToken.kind.in_(("laptop", "refresh")),
                                                ApiToken.revoked_at.is_(None)).order_by(ApiToken.id)).all()
     from app.triggers import minutes_setting
-    return page(request, "settings.html", user=user, runners=runners, code=code, base=base_url(request), error=error,
+    return page(request, "settings.html", user=user, runners=runners, code=code, base=base_url(request), error=error, saved=saved,
                 checks={"email": minutes_setting("EMAIL_CHECK_MINUTES"), "reply": minutes_setting("REPLY_CHECK_MINUTES")},
                 connections=[t for t in tokens if not t.expires_at or t.expires_at > S.utcnow()],
                 online={r.id: S.runner_online(r) for r in runners}, defaults=defaults, levels=LEVELS,
@@ -308,7 +308,7 @@ def notification_settings(notify_mac: str = Form(""), notify_chat_space: str = F
     u = db.get(type(user), user.id)
     u.notify_mac, u.notify_chat_space = bool(notify_mac), space
     db.commit()
-    return back("/settings#notifications")
+    return back("/settings?saved=notifications#notifications")
 
 
 @router.post("/settings/pair")

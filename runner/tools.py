@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
 from runner.config import data_dir
-from shared.catalog import BY_ID, ToolInfo
+from shared.catalog import BY_ID, ToolInfo, account_key, match_account
 
 
 class ToolError(Exception):
@@ -140,8 +140,12 @@ async def m_jira_search(a):
     return [{"key": "SUP-101", "summary": "Acme Corp: webhook delivery delays", "status": "In Progress"}]
 
 
+PLATFORM_NOT_CONNECTED = ("Platform data is not connected yet. Only sample data exists, for Acme Corp, Globex and "
+                          "Initech. Say that platform data is unavailable; do not guess numbers.")
+
+
 async def sample(table: dict, a: dict):
-    return table.get(a["account"], {"note": "no data"})
+    return table.get(a["account"], {"note": PLATFORM_NOT_CONNECTED})
 
 
 async def mock_list(table: dict, a: dict):
@@ -177,22 +181,74 @@ async def sf_query(soql: str) -> list[dict]:
     return [{k: v for k, v in r.items() if k != "attributes"} for r in recs]
 
 
+# Each customer is one "Customer Account" in Salesforce (often named with a ©). Group accounts sit above it;
+# PF and tenant accounts (one per platform tenant) sit below it. Tools always work on the Customer Account.
+CUSTOMER_TYPE = os.environ.get("SF_CUSTOMER_RECORD_TYPE", "Customer Account")
+_customer_ids: dict[str, dict] = {}
+
+
+def _like(text: str) -> str:
+    """Start of a quoted LIKE pattern (no closing quote); the person's % are dropped."""
+    return soql_str(text.replace("%", " ").strip().replace(" ", "%"))[:-1]
+
+
+async def find_customer(name: str) -> dict:
+    """The one Customer Account a person means by `name`: exact (ignoring ©, * and case), then via a related
+    group/PF/tenant account of that name, then a unique partial match. Several candidates is an error that
+    names them; we never guess."""
+    key = account_key(name)
+    if key in _customer_ids:
+        return _customer_ids[key]
+    base = key
+    ct = soql_str(CUSTOMER_TYPE)
+    rows = await sf_query(f"SELECT Id, Name FROM Account WHERE RecordType.Name = {ct} AND Name LIKE {_like(base)}%' LIMIT 50")
+    found = {r["Id"]: r for r in rows if account_key(r["Name"]) == key}
+    if not found:  # a group, PF or tenant account of that name: walk up, or down from a group
+        near = await sf_query(
+            "SELECT Id, RecordType.Name, Parent.Id, Parent.Name, Parent.RecordType.Name, Parent.Parent.Id, "
+            f"Parent.Parent.Name, Parent.Parent.RecordType.Name FROM Account WHERE Name = {soql_str(name.strip())} LIMIT 20")
+        for r in near:
+            for p in (r.get("Parent"), (r.get("Parent") or {}).get("Parent")):
+                if p and (p.get("RecordType") or {}).get("Name") == CUSTOMER_TYPE:
+                    found[p["Id"]] = {"Id": p["Id"], "Name": p["Name"]}
+        ids = [r["Id"] for r in near if not found]
+        if ids:
+            kids = await sf_query(f"SELECT Id, Name FROM Account WHERE RecordType.Name = {ct} AND ParentId IN "
+                                  f"({', '.join(soql_str(i) for i in ids)}) LIMIT 20")
+            found.update({k["Id"]: k for k in kids})
+    if not found:
+        rows = await sf_query(f"SELECT Id, Name FROM Account WHERE RecordType.Name = {ct} "
+                              f"AND Name LIKE '%{_like(base)[1:]}%' LIMIT 10")
+        found = {r["Id"]: r for r in rows}
+    if len(found) != 1:
+        names = ", ".join(sorted(r["Name"] for r in found.values()))
+        raise ToolError(f"Several Salesforce customer accounts match '{name}': {names}. Ask the user which one."
+                        if found else f"No Salesforce customer account matches '{name}'.")
+    _customer_ids[key] = next(iter(found.values()))
+    return _customer_ids[key]
+
+
 async def sf_get_account(a):
-    rows = await sf_query("SELECT Id, Name, Type, Industry, AnnualRevenue, Owner.Name FROM Account "
-                          f"WHERE Name = {soql_str(a['account'])} LIMIT 1")
-    if not rows:
-        raise ToolError(f"No Salesforce account named {a['account']}")
-    return rows[0]
+    c = await find_customer(a["account"])
+    rows = await sf_query("SELECT Id, Name, Type, Industry, AnnualRevenue, Owner.Name, "
+                          "(SELECT Id FROM ChildAccounts LIMIT 200) FROM Account "
+                          f"WHERE Id = {soql_str(c['Id'])}")
+    row = rows[0]
+    row["SubAccounts"] = len((row.pop("ChildAccounts", None) or {}).get("records", []))
+    return row
 
 
 async def sf_list_opps(a):
+    c = await find_customer(a["account"])
     return await sf_query("SELECT Id, Name, StageName, Amount, CloseDate, NextStep, LastModifiedDate FROM Opportunity "
-                          f"WHERE Account.Name = {soql_str(a['account'])} AND IsClosed = false LIMIT 50")
+                          f"WHERE AccountId = {soql_str(c['Id'])} AND IsClosed = false "
+                          "ORDER BY CloseDate LIMIT 50")
 
 
 async def sf_list_contacts(a):
+    c = await find_customer(a["account"])
     return await sf_query("SELECT Name, Title, Email FROM Contact "
-                          f"WHERE Account.Name = {soql_str(a['account'])} LIMIT 50")
+                          f"WHERE AccountId = {soql_str(c['Id'])} LIMIT 50")
 
 
 def check_opp_update(a: dict):
@@ -208,8 +264,9 @@ def check_opp_update(a: dict):
 
 async def sf_update_opp(a):
     check_opp_update(a)
+    c = await find_customer(a["account"])
     owned = await sf_query(f"SELECT Id FROM Opportunity WHERE Id = {soql_str(a['opportunity_id'])} "
-                           f"AND Account.Name = {soql_str(a['account'])}")
+                           f"AND AccountId = {soql_str(c['Id'])}")
     if not owned:
         raise ToolError("That opportunity does not belong to this account")
     values = " ".join(f"{k}='{v}'" for k, v in a["fields"].items())
@@ -233,7 +290,7 @@ async def risk_score(a: dict):
     acc = a["account"]
     usage, cons, health = SAMPLE_USAGE.get(acc), SAMPLE_CONSUMPTION.get(acc), SAMPLE_HEALTH.get(acc)
     if not (usage and cons and health):
-        return {"note": "no data"}
+        return {"note": PLATFORM_NOT_CONNECTED}
     drop = max(0, -usage["change_pct"])
     parts = {
         "usage_drop": (min(drop / 50, 1.0), f"usage {usage['change_pct']:+d}% over 8 weeks"),
@@ -328,8 +385,10 @@ def check_account(info: ToolInfo, args: dict, accounts: list[str]):
     """User separation is enforced here in code, not only in the prompt."""
     if info.account_field:
         acc = args.get(info.account_field)
-        if acc not in accounts:
-            raise ToolError(f"Account '{acc}' is not in your account list.")
+        mine = match_account(acc, accounts)
+        if mine is None:
+            raise ToolError(f"Account '{acc}' is not in your account list ({', '.join(accounts)}).")
+        args[info.account_field] = mine
 
 
 async def run_local(tool_id: str, args: dict, mock: bool) -> Any:

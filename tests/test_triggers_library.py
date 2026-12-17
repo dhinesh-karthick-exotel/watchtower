@@ -314,6 +314,8 @@ def test_all_pages_render(app):
         assert r.status_code == 200, (url, r.text[:300])
     assert c.post("/settings/notifications", data={"notify_chat_space": "not a space"},
                   follow_redirects=False).headers["location"].startswith("/settings?error")
+    r = c.post("/settings/notifications", data={"notify_mac": "1", "notify_chat_space": "spaces/ABC"})
+    assert "✓ Saved" in r.text and 'value="spaces/ABC"' in r.text
 
 
 # ---------- examples ----------

@@ -70,7 +70,7 @@ Start any task with **Run now**: it should move from `queued` to `running` withi
 | System | What to do |
 |---|---|
 | Gmail, Google Chat, Calendar, Drive, Sheets, Meetings, Jira | claude.ai → Settings → Connectors → connect each one. Then restart the runner (see "Useful commands") so it notices. |
-| Salesforce | `sf org login web`, then `sf config set target-org <alias>` |
+| Salesforce | `sf org login web`, then `sf config set target-org <alias> --global`. Account names in Admin can be written loosely (`Meesho`, `meesho`, `Meesho©`): Salesforce tools always use the one "Customer Account" record for that customer, also when a group, PF or tenant name is given, and ask you to pick if several match. Setup finds `sf` even if it was installed with nvm |
 
 ### Using Watchtower from Claude
 
@@ -198,3 +198,8 @@ Runner settings (environment variables override the config file `~/.csm-runner/c
 `priya@example.com`, approve the Chat message, then reply as Priya:
 `.venv/bin/python -m runner mock-reply <thread shown on the run page> "Nothing wrong; they moved to the v2 API" --from Priya`.
 Edit and approve the customer email; the run finishes.
+
+## Platform data (usage, consumption, health, risk score)
+
+These four tools are not connected to a real source yet. They return sample numbers for Acme Corp, Globex
+and Initech only; for any other account they say platform data is unavailable.
