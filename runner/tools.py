@@ -332,6 +332,132 @@ async def m_sf_cases(a):
     return {"account": a["account"], **summarize_cases(MOCK_CASES.get(a["account"], []), int(a.get("days") or 90))}
 
 
+# ---------- sf.query: the model's own SOQL, always locked to one customer ----------
+IDENT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+REF = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)?$")
+_account_ids: dict[str, list[str]] = {}
+_lookup_ok: dict[tuple[str, str], bool] = {}
+
+
+def check_clause(name: str, text: str, allow_quotes: bool) -> str:
+    """A piece of SOQL we put inside our own query. Parentheses must stay balanced (outside quotes), so it
+    can never close our brackets and slip out of the account lock."""
+    text = (text or "").strip()
+    if ";" in text or "--" in text or "/*" in text:
+        raise ToolError(f"{name} cannot contain ; or comments")
+    depth, quoted, i = 0, False, 0
+    while i < len(text):
+        ch = text[i]
+        if quoted:
+            if ch == "\\":
+                i += 1
+            elif ch == "'":
+                quoted = False
+        elif ch == "'":
+            if not allow_quotes:
+                raise ToolError(f"{name} cannot contain quotes")
+            quoted = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                raise ToolError(f"{name} has a ) without a matching (")
+        i += 1
+    if quoted or depth:
+        raise ToolError(f"{name} has unbalanced quotes or brackets")
+    return text
+
+
+async def account_ids(customer: dict) -> list[str]:
+    """The customer account and the accounts under it (PF and tenant accounts, two levels)."""
+    if customer["Id"] not in _account_ids:
+        i = soql_str(customer["Id"])
+        rows = await sf_query(f"SELECT Id FROM Account WHERE Id = {i} OR ParentId = {i} OR Parent.ParentId = {i} "
+                              "LIMIT 2000")
+        _account_ids[customer["Id"]] = sorted({customer["Id"], *(r["Id"] for r in rows)})
+    return _account_ids[customer["Id"]]
+
+
+async def points_to_account(obj: str, field: str) -> bool:
+    """Only a lookup to Account can be used as the lock; otherwise the lock would mean nothing."""
+    key = (obj, field)
+    if key not in _lookup_ok:
+        d = await run_sf("sobject", "describe", "--sobject", obj)
+        f = next((x for x in d.get("fields", []) if x.get("name", "").lower() == field.lower()), None)
+        _lookup_ok[key] = bool(f and "Account" in (f.get("referenceTo") or []))
+    return _lookup_ok[key]
+
+
+def _clean(rec):
+    if isinstance(rec, dict):
+        return {k: _clean(v) for k, v in rec.items() if k != "attributes"}
+    if isinstance(rec, list):
+        return [_clean(x) for x in rec]
+    return rec
+
+
+async def build_query(a: dict, customer: dict) -> str:
+    obj = str(a.get("object") or "")
+    if not IDENT.match(obj):
+        raise ToolError("object must be a Salesforce object name, like Case or Opportunity")
+    fields = check_clause("fields", a.get("fields") or "Id", allow_quotes=False)
+    if re.search(r"\bselect\b", fields, re.I) and obj != "Account":
+        raise ToolError("Sub-queries in fields are only allowed on Account")
+    where = check_clause("where", a.get("where") or "", allow_quotes=True)
+    group_by = check_clause("group_by", a.get("group_by") or "", allow_quotes=False)
+    order_by = check_clause("order_by", a.get("order_by") or "", allow_quotes=False)
+    for name, v in (("group_by", group_by), ("order_by", order_by)):
+        if re.search(r"\b(select|from|where|limit)\b", v, re.I):
+            raise ToolError(f"{name} can only name fields")
+    limit = max(1, min(int(a.get("limit") or 50), 200))
+    if obj == "Account":
+        lock_field = "Id"
+    else:
+        lock_field = str(a.get("account_field") or "AccountId")
+        if not REF.match(lock_field):
+            raise ToolError("account_field must be a field name")
+        if lock_field != "AccountId" and not await points_to_account(obj, lock_field):
+            raise ToolError(f"{obj}.{lock_field} is not a lookup to Account, so it can't limit the query to this "
+                            "account")
+    ids = ", ".join(soql_str(i) for i in await account_ids(customer))
+    soql = f"SELECT {fields} FROM {obj} WHERE {lock_field} IN ({ids})" + (f" AND ({where})" if where else "")
+    if group_by:
+        soql += f" GROUP BY {group_by}"
+    if order_by:
+        soql += f" ORDER BY {order_by}"
+    return soql + f" LIMIT {limit}"
+
+
+async def sf_query_tool(a):
+    c = await find_customer(a["account"])
+    soql = await build_query(a, c)
+    try:
+        res = await run_sf("data", "query", "--query", soql)
+    except ToolError as e:
+        if "AccountId" in str(e) and not a.get("account_field"):
+            raise ToolError(f"{e}. This object has no AccountId: pass account_field (its lookup to Account).")
+        raise
+    rows = _clean(res.get("records", []))
+    out = {"account": c["Name"], "total": res.get("totalSize", len(rows)), "records": rows}
+    text = json.dumps(out, default=str)
+    if len(text) > 40000:  # keep the model's context small; ask it to narrow the query
+        keep = max(1, int(len(rows) * 40000 / len(text)))
+        out = {**out, "records": rows[:keep], "note": f"Only the first {keep} rows are shown; narrow the fields "
+                                                       "or filters, or group and count instead."}
+    return out
+
+
+async def m_sf_query(a):
+    """Sample data: Opportunity, Contact and Case for the demo accounts; the lock is the account itself."""
+    obj = str(a.get("object") or "")
+    table = {"Opportunity": MOCK_OPPS, "Contact": MOCK_CONTACTS, "Case": MOCK_CASES}.get(obj)
+    check_clause("where", a.get("where") or "", allow_quotes=True)
+    rows = (table or {}).get(a["account"], [])[: max(1, min(int(a.get("limit") or 50), 200))]
+    return {"account": a["account"], "total": len(rows), "records": rows,
+            **({} if table is not None else {"note": "Sample data only has Opportunity, Contact and Case"})}
+
+
 async def m_sf_update(a):
     check_opp_update(a)
     if a["opportunity_id"] not in [o["Id"] for o in MOCK_OPPS.get(a["account"], [])]:
@@ -383,6 +509,9 @@ IMPLS: dict[str, Impl] = {
     "sf.list_opportunities": Impl(ACCOUNT, _bind(mock_list, MOCK_OPPS), sf_list_opps),
     "sf.list_contacts": Impl(ACCOUNT, _bind(mock_list, MOCK_CONTACTS), sf_list_contacts),
     "sf.list_cases": Impl(obj({"account": S, "days": N}, ["account"]), m_sf_cases, sf_list_cases),
+    "sf.query": Impl(obj({"account": S, "object": S, "fields": S, "where": S, "group_by": S, "order_by": S,
+                          "limit": N, "account_field": S}, ["account", "object", "fields"]),
+                     m_sf_query, sf_query_tool),
     "sf.update_opportunity": Impl(OPP_UPDATE, m_sf_update, sf_update_opp),
     # Sample data now, same interface later: identical in mock and live mode.
     "platform.get_usage_trend": Impl(ACCOUNT, _bind(sample, SAMPLE_USAGE), _bind(sample, SAMPLE_USAGE)),
