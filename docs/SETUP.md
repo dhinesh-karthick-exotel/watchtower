@@ -17,7 +17,7 @@ Part A is for everyone. Part B is for the admin. Part C is for developers.
 
 | You need | How to check |
 |---|---|
-| A Mac on the **office network** (same network as the app) | Open the app address you were given (e.g. `http://192.168.1.5:8000`) in your browser |
+| A Mac on the **office network** (same network as the app) | Open the app address the admin sent you (it looks like `http://<numbers>:8000`) in your browser. If the sign-in page doesn't load, stop and tell the admin |
 | Your Watchtower sign-in | The admin sends you your email and first password |
 | A Claude account (your Exotel Claude login) | You can sign in at claude.ai |
 | Optional: Gmail, Google Chat, Calendar, Drive, Jira connected in Claude | claude.ai → Settings → Connectors. Only the ones you connect can be used by tasks |
@@ -31,10 +31,10 @@ Open the app address in your browser and sign in with the email and password the
 
 ### Step 2: get your personal setup command
 
-Go to **Settings → Set up this laptop → Get my setup command**. You will see a command like:
+Go to **Settings → Set up this laptop → Get my setup command** and copy the command shown there. Don't type it from this guide: the real one has the app's address and your own one-time code filled in. It looks like:
 
 ```bash
-curl -fsSL http://192.168.1.5:8000/install.sh | bash -s -- 8F3A1C2D
+curl -fsSL http://<app address>:8000/install.sh | bash -s -- <your code>
 ```
 
 The last part is a one-time code linked to **your** account. It works once and expires after 10 minutes. If it
@@ -70,7 +70,7 @@ Start any task with **Run now**: it should move from `queued` to `running` withi
 | System | What to do |
 |---|---|
 | Gmail, Google Chat, Calendar, Drive, Sheets, Meetings, Jira | claude.ai → Settings → Connectors → connect each one. Then restart the runner (see "Useful commands") so it notices. |
-| Salesforce | `sf org login web`, then `sf config set target-org <alias> --global`. Account names in Admin can be written loosely (`Meesho`, `meesho`, `Meesho©`): Salesforce tools always use the one "Customer Account" record for that customer, also when a group, PF or tenant name is given, and ask you to pick if several match. Setup finds `sf` even if it was installed with nvm |
+| Salesforce | `sf org login web`, then `sf config set target-org <alias> --global`. Account names in Admin can be written loosely (`Meesho`, `meesho`, `Meesho©`): Salesforce tools always use the one "Customer Account" record for that customer, also when a group, PF or tenant name is given, and ask you to pick if several match. Tick `sf.query` on a task to let it write its own Salesforce queries (counts, sums, any object); they are always limited to that account and its sub-accounts. Setup finds `sf` even if it was installed with nvm |
 
 ### Using Watchtower from Claude
 

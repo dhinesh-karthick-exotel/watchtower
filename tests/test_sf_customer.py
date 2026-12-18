@@ -86,3 +86,66 @@ def test_cases_are_summarized_with_counts_and_open_ones():
     assert (s["total"], s["open"], s["sla_breached"], s["repeated_issue"]) == (2, 1, 1, 1)
     assert s["by_priority"] == {"P1": 1, "P3": 1} and s["open_cases"][0]["CaseNumber"] == "1"
     assert asyncio.run(T.m_sf_cases({"account": "Initech"}))["open"] == 1
+
+
+# ---------- sf.query: the model's own SOQL, always locked to one customer ----------
+
+CUST = {"Id": "C1", "Name": "Meesho©"}
+
+
+@pytest.fixture
+def locked(monkeypatch):
+    async def ids(c):
+        return ["C1", "P1", "T1"]
+
+    async def lookup(obj, field):
+        return field == "Account__c"
+    monkeypatch.setattr(T, "account_ids", ids)
+    monkeypatch.setattr(T, "points_to_account", lookup)
+
+
+def build(**a):
+    return asyncio.run(T.build_query({"account": "Meesho", **a}, CUST))
+
+
+def test_query_is_always_locked_to_the_customer_and_its_sub_accounts(locked):
+    q = build(object="Case", fields="Priority, COUNT(Id)", where="CreatedDate = LAST_N_DAYS:30", group_by="Priority")
+    assert q == ("SELECT Priority, COUNT(Id) FROM Case WHERE AccountId IN ('C1', 'P1', 'T1') "
+                 "AND (CreatedDate = LAST_N_DAYS:30) GROUP BY Priority LIMIT 50")
+    assert build(object="Account", fields="Name")[:62] == "SELECT Name FROM Account WHERE Id IN ('C1', 'P1', 'T1') LIMIT "
+    assert "Account__c IN (" in build(object="Usage__c", fields="Id", account_field="Account__c")
+    assert build(object="Case", fields="Id", where="Subject LIKE '%(down)%'", limit=999).endswith("LIMIT 200")
+
+
+@pytest.mark.parametrize("args", [
+    {"object": "Case", "fields": "Id", "where": "1=1) OR (Id != null"},          # close our bracket, OR out
+    {"object": "Case", "fields": "Id", "where": "Id != null OR Id = ')'"},        # fine on its own...
+    {"object": "Case", "fields": "Id", "where": "Subject = 'x"},                  # open quote
+    {"object": "Case", "fields": "Id", "where": "Id != null; DELETE"},
+    {"object": "Case", "fields": "Id", "where": "Id != null -- comment"},
+    {"object": "Case", "fields": "Id, (SELECT Id FROM Account)"},                 # sub-query outside Account
+    {"object": "Case", "fields": "Name FROM Account WHERE Id != null) --"},
+    {"object": "Case", "fields": "'x'"},
+    {"object": "Case; Account", "fields": "Id"},
+    {"object": "Case", "fields": "Id", "order_by": "Id LIMIT 5000"},
+    {"object": "Case", "fields": "Id", "account_field": "OwnerId"},               # not a lookup to Account
+    {"object": "Case", "fields": "Id", "account_field": "AccountId OR Id"},
+])
+def test_attempts_to_escape_the_lock_are_refused(locked, args):
+    if args.get("where") == "Id != null OR Id = ')'":
+        q = build(**args)  # an OR inside our brackets is harmless: the lock still applies
+        assert "WHERE AccountId IN ('C1', 'P1', 'T1') AND (Id != null OR Id = ')')" in q
+        return
+    with pytest.raises(T.ToolError):
+        build(**args)
+
+
+def test_query_needs_the_account_to_be_one_of_yours():
+    args = {"account": "Zomato", "object": "Case", "fields": "Id"}
+    with pytest.raises(T.ToolError, match="not in your account list"):
+        T.check_account(BY_ID["sf.query"], args, ["Meesho"])
+
+
+def test_query_sample_data():
+    out = asyncio.run(T.m_sf_query({"account": "Initech", "object": "Case", "fields": "Subject"}))
+    assert out["total"] == 1 and out["records"][0]["Priority"] == "P1"

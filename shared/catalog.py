@@ -40,6 +40,9 @@ TOOLS: list[ToolInfo] = [
              "Support tickets (cases) for an account and its sub-accounts over the last N days: counts by "
              "priority and status, open ones, repeated issues, SLA breaches and recent subjects.",
              account_field="account"),
+    ToolInfo("sf.query", READ, "Salesforce",
+             "Read any Salesforce object with your own fields, filters, sorting, grouping and counts (SOQL). "
+             "Always limited to this account and its sub-accounts. Read only.", account_field="account"),
     ToolInfo("sf.update_opportunity", WRITE, "Salesforce",
              "Update an opportunity's stage, close date, amount or next step. Always needs approval.",
              account_field="account"),
