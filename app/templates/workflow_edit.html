@@ -21,6 +21,14 @@
     <button type="button" data-add="approval">Approval</button>
     <button type="button" data-add="wait">Wait</button>
   </div>
+  <div class="card">
+    <h3>Approvals</h3>
+    <label><input type="checkbox" name="auto_actions" class="auto-switch" {% if wf and wf.auto_actions %}checked{% endif %}>
+      <b>Automatic</b>: run internal actions without asking me</label>
+    <p class="muted" style="margin:6px 0 0">Chat messages, Jira comments and issues, and emails only to @exotel.com addresses
+      run straight away, and you get a notification each time. Emails to customers and Salesforce changes still
+      wait for your approval. Actions still only happen when the task asks for them.</p>
+  </div>
   <p><button class="pri">Save workflow</button> <a href="/workflows">Cancel</a></p>
 </form>
 
@@ -129,4 +137,11 @@ document.getElementById("wf-form").addEventListener("submit", () => {
 });
 render();
 </script>
+<script>
+document.querySelectorAll(".auto-switch").forEach(c => c.addEventListener("change", () => {
+  if (c.checked && !confirm("Warning: with Automatic on, Chat messages, Jira updates and internal emails from this " +
+      "run are sent without asking you. You will get a notification each time. Turn it on?")) c.checked = false;
+}));
+</script>
 {% endblock %}
+

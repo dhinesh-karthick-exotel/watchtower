@@ -13,6 +13,7 @@
 import argparse
 import asyncio
 import platform
+import os
 import sys
 import time
 
@@ -63,6 +64,11 @@ async def heartbeat_loop(client: AppClient, engine: Engine, tool_status: dict):
         await asyncio.sleep(POLL_SECONDS)
 
 
+def _version() -> str:
+    from shared.build_version import VERSION
+    return VERSION
+
+
 async def run():
     cfg = config.load()
     if not cfg.token:
@@ -86,12 +92,18 @@ async def run():
         local_state.clear_executing()
 
     status = {"mode": "mock" if cfg.mock_tools else "live", "auth": cfg.auth_mode,
-              "connectors": sorted(n.removeprefix("claude.ai ") for n in connected)}
+              "connectors": sorted(n.removeprefix("claude.ai ") for n in connected), "version": _version()}
     asyncio.create_task(heartbeat_loop(client, engine, status))
     print(f"Runner started ({status}). Polling {cfg.app_url} every {POLL_SECONDS}s. Ctrl+C to stop.")
-    last_side = 0.0
+    last_side = last_update = 0.0
+    from runner import update
     while True:
         try:
+            if time.monotonic() - last_update > update.CHECK_SECONDS:
+                last_update = time.monotonic()
+                busy = engine.current_run_id is not None or local_state.get_executing() is not None
+                if await update.update_if_needed(cfg.app_url, busy):
+                    os._exit(0)  # the background service starts the new code right away
             if time.monotonic() - last_side > SIDE_CHECK_SECONDS:
                 last_side = time.monotonic()
                 await engine.deliver_notifications()

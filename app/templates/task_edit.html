@@ -57,6 +57,14 @@
        Model <input name="model" value="{{ task.model if task else 'claude-opus-5-5' }}" size="22">
        Max turns <input name="max_turns" value="{{ task.max_turns if task else 30 }}" size="4"></p>
   </div>
+<div class="card">
+    <h3>Approvals</h3>
+    <label><input type="checkbox" name="auto_actions" class="auto-switch" {% if task and task.auto_actions %}checked{% endif %}>
+      <b>Automatic</b>: run internal actions without asking me</label>
+    <p class="muted" style="margin:6px 0 0">Chat messages, Jira comments and issues, and emails only to @exotel.com addresses
+      run straight away, and you get a notification each time. Emails to customers and Salesforce changes still
+      wait for your approval. Actions still only happen when the task asks for them.</p>
+  </div>
   <button class="pri">Save task</button> <a href="/tasks">Cancel</a>
 </form>
 {% if task %}
@@ -65,4 +73,11 @@
   <span style="flex:1"><b>Share in the library</b><br><span class="mut sm">Everyone can see and copy a frozen snapshot. Your knowledge and runs stay private. Publishing again updates it.</span></span>
   <button>Publish to library</button></form>
 {% endif %}
+<script>
+document.querySelectorAll(".auto-switch").forEach(c => c.addEventListener("change", () => {
+  if (c.checked && !confirm("Warning: with Automatic on, Chat messages, Jira updates and internal emails from this " +
+      "run are sent without asking you. You will get a notification each time. Turn it on?")) c.checked = false;
+}));
+</script>
 {% endblock %}
+

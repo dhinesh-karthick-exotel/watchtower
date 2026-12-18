@@ -18,7 +18,6 @@ class ToolInfo:
     group: str
     description: str
     connector: tuple[str, str] | None = None
-    auto_ok: bool = False  # "Act automatically" allowed (Chat to colleagues, Jira comments only)
     account_field: str | None = None  # input field that must be one of the user's accounts
     always_on: bool = False  # engine-internal helper, given to every agent task
 
@@ -69,8 +68,7 @@ TOOLS: list[ToolInfo] = [
     _c("chat.list_messages", READ, "Google Chat", "Read messages in a Chat space or thread.", CHAT, "list_messages"),
     _c("chat.search_conversations", READ, "Google Chat", "Find a Chat space or direct message.", CHAT,
        "search_conversations"),
-    _c("chat.send_message", WRITE, "Google Chat", "Send a Chat message to a colleague.", CHAT, "send_message",
-       auto_ok=True),
+    _c("chat.send_message", WRITE, "Google Chat", "Send a Chat message to a colleague.", CHAT, "send_message"),
     # --- Calendar, Drive, Sheets, Meetings (read only for now) ---
     _c("calendar.list_events", READ, "Google Calendar", "List calendar events.", CAL, "list_events"),
     _c("calendar.search_events", READ, "Google Calendar", "Search calendar events.", CAL, "search_events"),
@@ -87,8 +85,7 @@ TOOLS: list[ToolInfo] = [
     _c("jira.get_sites", READ, "Jira", "Find the Jira site id (cloudId) to use.", JIRA,
        "getAccessibleAtlassianResources"),
     _c("jira.create_issue", WRITE, "Jira", "Create a Jira issue.", JIRA, "createJiraIssue"),
-    _c("jira.add_comment", WRITE, "Jira", "Add a comment to a Jira issue.", JIRA, "addOrEditJiraIssueComment",
-       auto_ok=True),
+    _c("jira.add_comment", WRITE, "Jira", "Add a comment to a Jira issue.", JIRA, "addOrEditJiraIssueComment"),
     # --- Engine helpers ---
     ToolInfo("wait_for_reply", READ, "Engine",
              "Pause the run until someone replies in a Chat or Gmail thread."),

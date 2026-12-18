@@ -100,7 +100,7 @@ connector turned on in claude.ai. Clicking a Mac notification does not open the 
 | Restart the runner | `launchctl kickstart -k gui/$(id -u)/com.watchtower.runner` |
 | Put a sample email in the mock inbox (demo) | `~/.watchtower/venv/bin/python -m runner mock-email "dana@acme.example" "Subject" "Text"` |
 | Switch to sample data / live | `~/.watchtower/venv/bin/python -m runner mode mock` (or `live`), then restart |
-| Update to the latest version | Get a new command in Settings and run it again |
+| Update to the latest version | Automatic: within a minute of the app getting new runner code, an idle laptop updates itself and restarts (never during a run). Laptops set up before 18 Dec 2026 need one manual update: `curl -fsSL http://<app address>:8000/install.sh \| bash` |
 | Remove everything | `~/.watchtower/uninstall.sh` (then revoke the laptop in Settings) |
 
 ### If something goes wrong

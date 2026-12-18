@@ -63,7 +63,7 @@ def workflow_edit(wf_id: int, request: Request, user=Depends(user_dep), db: Sess
 
 @router.post("/workflows/save")
 def workflow_save(request: Request, workflow_id: str = Form(""), name: str = Form(""), description: str = Form(""),
-                  input_fields: str = Form(""), steps_json: str = Form("[]"),
+                  input_fields: str = Form(""), steps_json: str = Form("[]"), auto_actions: str = Form(""),
                   user=Depends(user_dep), db: Session = Depends(get_db)):
     wf = W.own_workflow(db, user, int(workflow_id)) if workflow_id else None
     try:
@@ -75,6 +75,8 @@ def workflow_save(request: Request, workflow_id: str = Form(""), name: str = For
         if steps is None:
             raise HTTPException(400, "The steps could not be read")
         wf = W.save(db, user, wf, name, description, input_fields, steps)
+        wf.auto_actions = auto_actions == "on"
+        db.commit()
     except HTTPException as e:
         if e.status_code != 400:
             raise
@@ -90,8 +92,9 @@ async def workflow_run_picked(request: Request, user=Depends(user_dep), db: Sess
         wf = W.own_workflow(db, user, int(form.get("id", "")))
     except ValueError:
         raise HTTPException(400, "Choose a workflow")
-    wr = W.start(db, user, wf, {k.removeprefix("in_"): v for k, v in form.items() if k.startswith("in_")})
-    return back(f"/workflow-runs/{wr.id}")
+    inputs = {k.removeprefix("in_"): v for k, v in form.items() if k.startswith("in_")}
+    wrs = [W.start(db, user, wf, i) for i in S.for_each_account(db, user, inputs)]
+    return back(f"/workflow-runs/{wrs[0].id}" if len(wrs) == 1 else "/workflows#recent")
 
 
 @router.post("/workflows/{wf_id}/start")

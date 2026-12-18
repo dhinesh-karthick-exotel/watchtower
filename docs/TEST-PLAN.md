@@ -76,7 +76,7 @@ sections 4 and 5 below.
 
 | # | Do | Expect |
 |---|---|---|
-| 4.1 | Task with `chat.send_message` (level: auto or approval) and `wait_for_reply`: "Ask <colleague> in Chat whether Acme's drop is seasonal, wait up to 1 hour, remind once" | The message is posted. The run shows **Waiting for <colleague>** |
+| 4.1 | Task with `chat.send_message` (level: approval; approve the message) and `wait_for_reply`: "Ask <colleague> in Chat whether Acme's drop is seasonal, wait up to 1 hour, remind once" | The message is posted. The run shows **Waiting for <colleague>** |
 | 4.2 | Colleague replies in the thread | Within about 5 min the run continues with the reply in the timeline |
 | 4.3 | Nobody replies before the deadline (use 0.1 hours) | One reminder is posted (with approval if that's the level), then it waits again and continues |
 | 4.4 | You reply in the thread yourself | It keeps waiting: your own messages are not replies |
