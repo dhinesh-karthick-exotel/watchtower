@@ -1,0 +1,88 @@
+"""Salesforce lookups always land on the one Customer Account, however the name is typed."""
+import asyncio
+
+import pytest
+
+from runner import tools as T
+from shared.catalog import BY_ID, match_account
+
+ACCOUNTS = [  # Id, Name, record type, parent Id
+    ("G1", "Meesho", "Group Account", None),
+    ("C1", "Meesho©", "Customer Account", "G1"),
+    ("P1", "Meesho", "PF Account", "C1"),
+    ("T1", "meesho114", "Tenant Account", "P1"),
+    ("C2", "Zomato**©", "Customer Account", None),
+    ("C3", "Acme Retail©", "Customer Account", None),
+    ("C4", "Acme Foods©", "Customer Account", None),
+]
+BY = {a[0]: a for a in ACCOUNTS}
+
+
+def rec(i, depth=2):
+    a = BY[i]
+    r = {"Id": a[0], "Name": a[1], "RecordType": {"Name": a[2]}}
+    if depth and a[3]:
+        r["Parent"] = rec(a[3], depth - 1)
+    return r
+
+
+async def fake_query(soql: str):
+    import re
+    if "FROM Account WHERE Name = " in soql:
+        name = re.search(r"Name = '([^']*)'", soql).group(1)
+        return [rec(a[0]) for a in ACCOUNTS if a[1] == name]
+    if "ParentId IN" in soql:
+        ids = re.findall(r"'(\w+)'", soql.split("ParentId IN")[1])
+        return [{"Id": a[0], "Name": a[1]} for a in ACCOUNTS if a[3] in ids and a[2] == "Customer Account"]
+    if "RecordType.Name = 'Customer Account' AND Name LIKE" in soql:
+        pat = re.search(r"LIKE '([^']*)'", soql).group(1).lower()
+        rx = re.compile("^" + ".*".join(re.escape(p) for p in pat.split("%")) + "$")
+        return [{"Id": a[0], "Name": a[1]} for a in ACCOUNTS if a[2] == "Customer Account" and rx.match(a[1].lower())]
+    raise AssertionError(soql)
+
+
+@pytest.fixture(autouse=True)
+def fake_sf(monkeypatch):
+    monkeypatch.setattr(T, "sf_query", fake_query)
+    T._customer_ids.clear()
+
+
+def find(name):
+    return asyncio.run(T.find_customer(name))["Name"]
+
+
+def test_loose_names_find_the_customer_account():
+    assert find("Meesho") == find("meesho") == find("MEESHO©") == "Meesho©"
+    assert find("Zomato") == "Zomato**©"
+
+
+def test_a_tenant_name_walks_up_to_its_customer():
+    assert find("meesho114") == "Meesho©"
+
+
+def test_several_matches_are_named_not_guessed():
+    with pytest.raises(T.ToolError, match="Acme Foods©, Acme Retail©"):
+        find("Acme")
+    with pytest.raises(T.ToolError, match="No Salesforce customer account"):
+        find("Nobody")
+
+
+def test_account_list_check_is_loose_but_still_strict_about_whose_account():
+    assert match_account("meesho©", ["Meesho", "Globex"]) == "Meesho"
+    assert match_account("Initech", ["Meesho"]) is None
+    args = {"account": "MEESHO"}
+    T.check_account(BY_ID["sf.get_account"], args, ["Meesho"])
+    assert args["account"] == "Meesho"
+    with pytest.raises(T.ToolError):
+        T.check_account(BY_ID["sf.get_account"], {"account": "Zomato"}, ["Meesho"])
+
+
+def test_cases_are_summarized_with_counts_and_open_ones():
+    rows = [{"CaseNumber": "1", "Subject": "Down", "Status": "Open", "Priority": "P1", "IsClosed": False,
+             "SLA_Breached__c": True, "Issue_Category__c": "Voice"},
+            {"CaseNumber": "2", "Subject": "Slow", "Status": "Closed", "Priority": "P3", "IsClosed": True,
+             "Is_Repeated_Issue__c": "Yes"}]
+    s = T.summarize_cases(rows, 90)
+    assert (s["total"], s["open"], s["sla_breached"], s["repeated_issue"]) == (2, 1, 1, 1)
+    assert s["by_priority"] == {"P1": 1, "P3": 1} and s["open_cases"][0]["CaseNumber"] == "1"
+    assert asyncio.run(T.m_sf_cases({"account": "Initech"}))["open"] == 1

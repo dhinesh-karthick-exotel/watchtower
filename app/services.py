@@ -116,8 +116,12 @@ def check_account(db: Session, user: User, fields: list, inputs: dict):
     mine = user_accounts(db, user.id)
     if "account" in (fields or []) and not account:
         raise HTTPException(400, "Choose an account" if mine else NO_ACCOUNTS)
-    if account and account not in mine:
-        raise HTTPException(403, f"'{account}' is not in your account list")
+    if account:
+        from shared.catalog import match_account
+        found = match_account(account, mine)
+        if found is None:
+            raise HTTPException(403, f"'{account}' is not in your account list")
+        inputs["account"] = found
 
 
 def create_run(db: Session, user: User, task_id: int, inputs: dict) -> Run:

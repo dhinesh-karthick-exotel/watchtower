@@ -33,7 +33,7 @@ background and comes back for a decision only when needed.
 | Feature | What it gives you |
 |---|---|
 | **Tasks** | Describe work once; pick exactly which tools it may use and how strictly (read only, draft only, ask me first, or automatic for low-risk things like Chat to colleagues and Jira comments) |
-| **Runs** | Start a task; watch each step live; add a note the agent reads at its next step; cancel; resume after an interruption |
+| **Runs** | Start a task or workflow from one bar at the top of its page (pick it, pick the account, Run now; extra inputs appear when needed), with your saved ones listed below; watch each step live; add a note the agent reads at its next step; cancel; resume after an interruption |
 | **Approvals** | See the exact email or update before it happens; edit it; approve or reject. Customer emails and Salesforce changes always need approval |
 | **Asking colleagues and waiting** | The agent can message a colleague in Chat or email and wait for the reply (checked every 5 minutes, with a deadline and an optional reminder), then continue |
 | **Triggers** | Run things without pressing Run: every weekday at 9:00 (optionally once per account), when a customer emails, or when another system calls a link |

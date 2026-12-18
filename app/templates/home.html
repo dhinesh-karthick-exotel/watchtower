@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_macros.html" import pill, approval_card, icon %}{% block body %}
 <div class="head"><div><h1>Good {{ "morning" if now_hour < 12 else "afternoon" if now_hour < 17 else "evening" }}, {{ user.name.split(" ")[0] }}</h1>
   <div class="sub">Here's what your agents are doing.</div></div><span class="sp"></span>
-  <a href="/tasks"><button class="pri">Run a task</button></a></div>
+  <a href="/tasks#runbar"><button class="pri">Run a task</button></a></div>
 <div class="grid4">
   <a class="stat" href="/approvals"><span>Waiting for your approval</span><b>{{ stats.approvals }}</b></a>
   <a class="stat" href="/runs?status=running"><span>Running now</span><b>{{ stats.running }}</b></a>

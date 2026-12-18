@@ -79,8 +79,10 @@ class ToolHost:
                 + (f"\nSkills you can use:\n{skills}\n" if skills else "") + knowledge +
                 "\nSome actions need the user's approval. Do not ask for it in text: just call the tool. The "
                 "system pauses the run, shows the user your exact input, and tells you the decision.\n"
-                "When you learn something important, call update_summary. If you cannot make progress, "
-                "say so clearly and stop.\n" + SAFETY)
+                "When you learn something important, call update_summary. If a source fails or has no data, "
+                "do not give up: analyse everything you did get, finish the task with it (including sending or "
+                "saving the result if the task asks), and list clearly which sources were missing. Only stop "
+                "early if nothing at all could be read.\n" + SAFETY)
 
     @property
     def should_stop(self) -> bool:

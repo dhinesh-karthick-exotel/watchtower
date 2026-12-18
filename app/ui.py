@@ -179,15 +179,32 @@ def runs_page(request: Request, status: str = "", user=Depends(user_dep), db: Se
 
 
 @router.get("/tasks", response_class=HTMLResponse)
-def tasks_page(request: Request, user=Depends(user_dep), db: Session = Depends(get_db)):
+def tasks_page(request: Request, pick: int = 0, user=Depends(user_dep), db: Session = Depends(get_db)):
     from app import library as L
     from app.models import Trigger
     tasks = db.scalars(select(Task).where(Task.owner_id == user.id).order_by(Task.name)).all()
     trig = {}
     for t in db.scalars(select(Trigger).where(Trigger.owner_id == user.id, Trigger.target_type == "task")):
         trig[t.target_id] = trig.get(t.target_id, 0) + 1
+    last = {}
+    for r in db.scalars(select(Run).where(Run.owner_id == user.id, Run.workflow_run_id.is_(None))
+                        .order_by(Run.id.desc()).limit(500)):
+        last.setdefault(r.task_id, r)
     return page(request, "tasks.html", user=user, tasks=tasks, accounts=S.user_accounts(db, user.id),
-                triggers=trig, published={t.id: L.published_for(db, "task", t.id) for t in tasks})
+                triggers=trig, published={t.id: L.published_for(db, "task", t.id) for t in tasks},
+                last=last, selected=pick or None)
+
+
+@router.post("/tasks/run")
+async def run_picked_task(request: Request, user=Depends(user_dep), db: Session = Depends(get_db)):
+    """The run bar: the task comes from the dropdown."""
+    form = await request.form()
+    try:
+        task_id = int(form.get("id", ""))
+    except ValueError:
+        raise HTTPException(400, "Choose a task")
+    run = S.create_run(db, user, task_id, {k.removeprefix("in_"): v for k, v in form.items() if k.startswith("in_")})
+    return back(f"/runs/{run.id}")
 
 
 @router.get("/notifications", response_class=HTMLResponse)
@@ -284,14 +301,14 @@ def resume(run_id: int, user=Depends(user_dep), db: Session = Depends(get_db)):
 
 
 @router.get("/settings", response_class=HTMLResponse)
-def settings(request: Request, code: str = "", error: str = "", user=Depends(user_dep), db: Session = Depends(get_db)):
+def settings(request: Request, code: str = "", error: str = "", saved: str = "", user=Depends(user_dep), db: Session = Depends(get_db)):
     runners = db.scalars(select(Runner).where(Runner.user_id == user.id).order_by(Runner.id)).all()
     mine = S.user_defaults(db, user.id)
     defaults = [(t, mine.get(t.id, "approval")) for t in TOOLS if not t.always_on]
     tokens = db.scalars(select(ApiToken).where(ApiToken.user_id == user.id, ApiToken.kind.in_(("laptop", "refresh")),
                                                ApiToken.revoked_at.is_(None)).order_by(ApiToken.id)).all()
     from app.triggers import minutes_setting
-    return page(request, "settings.html", user=user, runners=runners, code=code, base=base_url(request), error=error,
+    return page(request, "settings.html", user=user, runners=runners, code=code, base=base_url(request), error=error, saved=saved,
                 checks={"email": minutes_setting("EMAIL_CHECK_MINUTES"), "reply": minutes_setting("REPLY_CHECK_MINUTES")},
                 connections=[t for t in tokens if not t.expires_at or t.expires_at > S.utcnow()],
                 online={r.id: S.runner_online(r) for r in runners}, defaults=defaults, levels=LEVELS,
@@ -308,7 +325,7 @@ def notification_settings(notify_mac: str = Form(""), notify_chat_space: str = F
     u = db.get(type(user), user.id)
     u.notify_mac, u.notify_chat_space = bool(notify_mac), space
     db.commit()
-    return back("/settings#notifications")
+    return back("/settings?saved=notifications#notifications")
 
 
 @router.post("/settings/pair")

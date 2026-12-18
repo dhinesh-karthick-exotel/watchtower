@@ -314,6 +314,8 @@ def test_all_pages_render(app):
         assert r.status_code == 200, (url, r.text[:300])
     assert c.post("/settings/notifications", data={"notify_chat_space": "not a space"},
                   follow_redirects=False).headers["location"].startswith("/settings?error")
+    r = c.post("/settings/notifications", data={"notify_mac": "1", "notify_chat_space": "spaces/ABC"})
+    assert "✓ Saved" in r.text and 'value="spaces/ABC"' in r.text
 
 
 # ---------- examples ----------
@@ -406,3 +408,31 @@ def test_a_task_with_an_account_field_needs_an_account(app):
     a = browser(app, ASHA)
     r = a.post("/tasks/1/run", data={"in_account": "", "in_request": "x"})
     assert r.status_code == 400 and r.json()["detail"] == "Choose an account"
+
+
+def test_run_bar_picks_task_and_workflow_from_dropdowns(app):
+    from app.examples import install
+    from app.models import WorkflowRun
+    with app.state.Session() as db:
+        install(db)
+    c = browser(app, ASHA)
+    page = c.get("/tasks").text
+    assert 'id="runbar"' in page and 'name="id"' in page and "Your tasks" in page and "Never run" in page
+    r = c.post("/tasks/run", data={"id": "1", "in_account": "acme corp", "in_request": "x"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/runs/")
+    with app.state.Session() as db:
+        run = db.scalar(select(Run).order_by(Run.id.desc()))
+        assert run.task_id == 1 and run.input["account"] == "Acme Corp"  # loose name, stored as in the list
+    assert f'href="/runs/{run.id}"' in c.get("/tasks").text  # the row links to its last run
+    assert c.post("/tasks/run", data={"in_account": "Acme Corp"}).status_code == 400
+    wf_page = c.get("/workflows").text
+    assert "Run a workflow" in wf_page and "Your workflows" in wf_page
+    with app.state.Session() as db:
+        from app.models import Workflow
+        wf = db.scalar(select(Workflow).where(Workflow.name == "Customer request"))
+    r = c.post("/workflows/run", data={"id": str(wf.id), "in_account": "Acme Corp", "in_request": "seats"},
+               follow_redirects=False)
+    assert r.headers["location"].startswith("/workflow-runs/")
+    ravi = browser(app, "ravi@example.com")
+    assert ravi.post("/workflows/run", data={"id": str(wf.id), "in_account": "Initech"}).status_code == 404
+    assert ravi.post("/tasks/run", data={"id": "1", "in_account": "Initech"}).status_code == 404
