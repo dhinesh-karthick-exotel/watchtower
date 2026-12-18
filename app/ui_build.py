@@ -9,7 +9,7 @@ from app.models import KnowledgeChunk, KnowledgeCollection, KnowledgeSource, Ski
 from app.runner_api import get_db
 from app.ui import back, page, user_dep
 from shared.catalog import TOOLS
-from shared.permissions import LEVELS
+from shared.permissions import LEVELS, normal
 
 router = APIRouter()
 
@@ -24,7 +24,7 @@ def tool_rows(db, user, task: Task | None):
             continue
         avail = cat.get(t.id)
         groups.setdefault(t.group, []).append(dict(
-            info=t, chosen=t.id in chosen, level=chosen.get(t.id, ""),
+            info=t, chosen=t.id in chosen, level=normal(chosen.get(t.id, "")),
             default=defaults.get(t.id, "approval"),
             available=None if avail is None else avail["available"],
             reason="pair a runner to check" if avail is None else avail["reason"]))

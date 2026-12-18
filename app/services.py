@@ -1,5 +1,7 @@
 """Core app logic, kept out of the HTTP layer so it is easy to test."""
 import hashlib
+import json
+import os
 import secrets
 from datetime import datetime, timedelta
 
@@ -124,6 +126,19 @@ def check_account(db: Session, user: User, fields: list, inputs: dict):
         inputs["account"] = found
 
 
+ALL_ACCOUNTS = "__all__"  # the run bar's "All my accounts" choice
+
+
+def for_each_account(db: Session, user: User, inputs: dict) -> list[dict]:
+    """One set of inputs per account when "All my accounts" was picked; otherwise just the inputs."""
+    if inputs.get("account") != ALL_ACCOUNTS:
+        return [inputs]
+    mine = user_accounts(db, user.id)
+    if not mine:
+        raise HTTPException(400, NO_ACCOUNTS)
+    return [{**inputs, "account": a} for a in mine]
+
+
 def create_run(db: Session, user: User, task_id: int, inputs: dict) -> Run:
     task = db.get(Task, task_id)
     if not task or task.owner_id != user.id:
@@ -136,7 +151,8 @@ def create_run(db: Session, user: User, task_id: int, inputs: dict) -> Run:
 
 
 def user_defaults(db: Session, user_id: int) -> dict[str, str]:
-    return {d.tool: d.level for d in db.scalars(select(ToolDefault).where(ToolDefault.user_id == user_id))}
+    from shared.permissions import normal
+    return {d.tool: normal(d.level) for d in db.scalars(select(ToolDefault).where(ToolDefault.user_id == user_id))}
 
 
 def tool_levels_for(db: Session, user_id: int, task: Task) -> dict[str, str]:
@@ -198,6 +214,19 @@ def run_tool_levels(db: Session, run: Run, task: Task) -> dict[str, str]:
     return {t: lvl for t, lvl in levels.items() if t in narrow} if narrow else levels
 
 
+INTERNAL_DOMAIN = os.environ.get("INTERNAL_EMAIL_DOMAIN", "exotel.com")
+
+
+def run_is_automatic(db: Session, run: Run, task: Task) -> bool:
+    """A standalone run follows its task's switch; a workflow's runs follow the workflow's switch."""
+    if run.workflow_run_id:
+        from app.models import Workflow, WorkflowRun
+        wr = db.get(WorkflowRun, run.workflow_run_id)
+        wf = db.get(Workflow, wr.workflow_id) if wr else None
+        return bool(wf and wf.auto_actions)
+    return bool(getattr(task, "auto_actions", False))
+
+
 def build_bundle(db: Session, run: Run) -> P.ClaimOut:
     task = run_task(db, run)
     notes = take_notes(db, run)
@@ -210,6 +239,7 @@ def build_bundle(db: Session, run: Run) -> P.ClaimOut:
                         skills=[sk.as_markdown() for sk in own_skills(db, run.owner_id, task.skill_ids)]),
         tool_levels=run_tool_levels(db, run, task),
         has_knowledge=bool(own_collection_ids(db, run.owner_id, task.knowledge_ids)),
+        auto_actions=run_is_automatic(db, run, task), internal_domain=INTERNAL_DOMAIN,
         accounts=user_accounts(db, run.owner_id),
         resume=P.Resume(**(run.resume or {"kind": "start"})),
         notes=notes, summary=run.summary)
@@ -230,6 +260,9 @@ def add_step(db: Session, run: Run, s: P.StepIn, approved_by: str | None = None)
     db.add(RunStep(run_id=run.id, step_uid=s.step_uid, kind=s.kind, tool=s.tool, input=s.input,
                    output=s.output, model=s.model, ms=s.ms, approved_by=approved_by))
     db.commit()
+    if s.kind == "auto_action":  # the warning: tell the owner every time something ran without approval
+        notify(db, run.owner_id, "auto_action", f"Ran automatically: {s.tool}",
+                 json.dumps(s.input, default=str)[:1500], f"/runs/{run.id}")
 
 
 def app_step(db: Session, run: Run, kind: str, output, tool=None, approved_by=None):
@@ -522,6 +555,7 @@ def save_task(db: Session, user: User, task: Task | None, f: dict) -> Task:
     task.provider, task.model = f.get("provider") or "claude", (f.get("model") or "claude-opus-5-5").strip()
     task.max_turns, task.max_budget_usd = max_turns, budget
     task.tool_levels = levels
+    task.auto_actions = f.get("auto_actions") == "on"
     task.skill_ids = [s.id for s in own_skills(db, user.id, [int(x) for x in f.get("skills", [])])]
     task.knowledge_ids = own_collection_ids(db, user.id, [int(x) for x in f.get("knowledge", [])])
     db.add(task)

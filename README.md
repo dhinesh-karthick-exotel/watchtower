@@ -43,7 +43,7 @@ runner/     runs on each laptop
   desktop_config.py   adds Watchtower to the Claude desktop app settings
   providers/      base.py (run_task interface), claude_agent.py (Agent SDK),
                   claude_connectors.py (finds this user's claude.ai connectors), fake.py (tests)
-tests/      178 tests (pytest), never call Claude
+tests/      192 tests (pytest), never call Claude
 docs/       PRODUCT.md, SETUP.md, TECHNICAL.md, TEST-PLAN.md
 ```
 

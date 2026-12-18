@@ -1,7 +1,7 @@
 """Tables."""
 from datetime import datetime
 
-from sqlalchemy import LargeBinary, JSON, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, LargeBinary, JSON, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base, utcnow
@@ -81,6 +81,7 @@ class Task(Base):
     max_budget_usd: Mapped[float] = mapped_column(Float, default=2.0)
     # The tools chosen for this task: tool id -> level ("" = use my default). Tools not listed are never offered.
     tool_levels: Mapped[dict] = mapped_column(JSON, default=dict)
+    auto_actions: Mapped[bool] = mapped_column(Boolean, default=False)  # internal actions skip approval
     skill_ids: Mapped[list] = mapped_column(JSON, default=list)
     knowledge_ids: Mapped[list] = mapped_column(JSON, default=list)  # knowledge collection ids
     visibility: Mapped[str] = mapped_column(String(20), default="private")
@@ -217,6 +218,7 @@ class Workflow(Base):
     steps: Mapped[list] = mapped_column(JSON, default=list)
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
     copied_from: Mapped[int | None] = mapped_column(Integer, default=None)  # library item id
+    auto_actions: Mapped[bool] = mapped_column(Boolean, default=False)  # internal actions skip approval
 
 
 class WorkflowRun(Base):

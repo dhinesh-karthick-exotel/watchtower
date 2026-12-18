@@ -4,11 +4,11 @@ from datetime import datetime, timedelta
 import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app import library as L, notify as N, services as S, triggers as T
 from app.db import utcnow
-from app.models import Account, Notification, Run, Skill, Task, Trigger, Workflow, WorkflowRun
+from app.models import Account, Notification, Run, Skill, Task, Trigger, User, Workflow, WorkflowRun
 from runner.watch import MockReader, mock_email, newer
 from shared import protocol as P
 from tests.conftest import browser, claim_and_handle, engine, pair_runner, run, set_task_tools, user
@@ -436,3 +436,65 @@ def test_run_bar_picks_task_and_workflow_from_dropdowns(app):
     ravi = browser(app, "ravi@example.com")
     assert ravi.post("/workflows/run", data={"id": str(wf.id), "in_account": "Initech"}).status_code == 404
     assert ravi.post("/tasks/run", data={"id": "1", "in_account": "Initech"}).status_code == 404
+
+
+def test_run_bar_all_my_accounts_starts_one_run_per_account(app):
+    from app.models import Account, Workflow, WorkflowRun
+    c = browser(app, "asha@example.com")
+    with app.state.Session() as db:
+        asha = db.scalar(select(User).where(User.email == "asha@example.com"))
+        mine = sorted(a.name for a in db.scalars(select(Account).where(Account.user_id == asha.id)))
+        before = db.scalar(select(func.count(Run.id)))
+    assert len(mine) > 1
+    assert f"All my accounts ({len(mine)})" in c.get("/tasks").text
+    r = c.post("/tasks/run", data={"id": 1, "in_account": "__all__", "in_request": "health check"},
+               follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/runs"
+    with app.state.Session() as db:
+        new = db.scalars(select(Run).where(Run.id > before).order_by(Run.id)).all()
+        assert sorted(x.input["account"] for x in new) == mine
+        assert all(x.owner_id == asha.id and x.input["request"] == "health check" for x in new)
+
+    # Workflows too
+    with app.state.Session() as db:
+        wf = Workflow(owner_id=asha.id, name="Check", steps=[{"id": "s1", "type": "task", "name": "s1", "task_id": 1,
+                                                                      "inputs": {"account": "{{account}}"}, "tools": [], "next": "next"}],
+                      input_fields=["account"])
+        db.add(wf)
+        db.commit()
+        wf_id = wf.id
+    r = c.post("/workflows/run", data={"id": wf_id, "in_account": "__all__"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/workflows#recent"
+    with app.state.Session() as db:
+        assert sorted(w.input["account"] for w in db.scalars(select(WorkflowRun).where(
+            WorkflowRun.workflow_id == wf_id))) == mine
+
+
+def test_saved_auto_levels_become_approval(app):
+    from app.main import drop_auto_level
+    from app.models import ToolDefault
+    with app.state.Session() as db:
+        asha = db.scalar(select(User).where(User.email == "asha@example.com"))
+        db.merge(ToolDefault(user_id=asha.id, tool="chat.send_message", level="auto"))
+        t = db.get(Task, 1)
+        t.tool_levels = {**t.tool_levels, "jira.add_comment": "auto"}
+        db.commit()
+    drop_auto_level(app.state.Session)
+    with app.state.Session() as db:
+        assert db.get(ToolDefault, (asha.id, "chat.send_message")).level == "approval"
+        assert db.get(Task, 1).tool_levels["jira.add_comment"] == "approval"
+
+
+def test_editors_save_the_automatic_switch_and_lists_warn(app):
+    c = browser(app, "asha@example.com")
+    with app.state.Session() as db:
+        t = db.get(Task, 1)
+        form = {"task_id": "1", "name": t.name, "goal": t.goal, "tools": list(t.tool_levels), "auto_actions": "on"}
+    assert c.post("/tasks/save", data=form, follow_redirects=False).status_code == 303
+    with app.state.Session() as db:
+        assert db.get(Task, 1).auto_actions is True
+    assert "⚠ Automatic" in c.get("/tasks").text and "Warning: with Automatic on" in c.get("/tasks/1/edit").text
+    form.pop("auto_actions")
+    c.post("/tasks/save", data=form)
+    with app.state.Session() as db:
+        assert db.get(Task, 1).auto_actions is False

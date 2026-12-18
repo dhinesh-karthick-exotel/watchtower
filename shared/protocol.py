@@ -65,6 +65,8 @@ class ClaimOut(BaseModel):
     notes: list[str] = []
     summary: dict[str, Any] | None = None  # running summary so far: facts, people asked, replies, open
     has_knowledge: bool = False  # the task has knowledge collections (enables knowledge.search)
+    auto_actions: bool = False  # task/workflow set to "Automatic": internal actions run without approval
+    internal_domain: str = ""  # emails only to this domain count as internal
 
 
 class CatalogItem(BaseModel):
@@ -91,7 +93,7 @@ class KnowledgeHit(BaseModel):
 
 class StepIn(BaseModel):
     step_uid: str  # client-generated, makes retries idempotent
-    kind: Literal["model", "tool", "approval", "reply", "note", "status", "proposal"]
+    kind: Literal["model", "tool", "approval", "reply", "note", "status", "proposal", "auto_action"]
     tool: str | None = None
     input: Any = None
     output: Any = None

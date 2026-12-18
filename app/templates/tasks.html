@@ -13,6 +13,7 @@
   {% for t in tasks %}
   <div>
     <span><a href="/tasks/{{ t.id }}/edit"><b>{{ t.name }}</b></a> <span class="pill p-gry">{{ t.mode }}</span>
+      {% if t.auto_actions %}<span class="pill p-amb" title="Internal actions run without approval">⚠ Automatic</span>{% endif %}
       {% if published[t.id] %}<a href="/library/{{ published[t.id].id }}" class="pill p-blu">In library v{{ published[t.id].version }}</a>{% endif %}
       {% if triggers.get(t.id) %}<a href="/triggers" class="pill p-pur">{{ triggers[t.id] }} trigger{{ "s" if triggers[t.id] > 1 }}</a>{% endif %}
       <br><span class="mut sm clip">{{ t.goal or "No goal yet" }} · {{ t.tool_levels | length }} tools</span></span>

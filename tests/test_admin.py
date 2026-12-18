@@ -97,10 +97,10 @@ def test_admin_sets_accounts_and_tool_access_for_a_user(app):
     a = browser(app, ADMIN)
     ravi = user(app, USER)
     a.post(f"/admin/users/{ravi.id}/accounts", data={"name": "Umbrella"})
-    a.post(f"/admin/users/{ravi.id}/tools", data={"tool": "jira.add_comment", "level": "auto"})
+    a.post(f"/admin/users/{ravi.id}/tools", data={"tool": "jira.add_comment", "level": "draft"})
     with app.state.Session() as db:
         accts = {x.name: x.id for x in db.scalars(select(Account).where(Account.user_id == ravi.id))}
-        assert db.get(ToolDefault, (ravi.id, "jira.add_comment")).level == "auto"
+        assert db.get(ToolDefault, (ravi.id, "jira.add_comment")).level == "draft"
     assert set(accts) == {"Initech", "Umbrella"}
 
     a.post(f"/admin/users/{ravi.id}/accounts/{accts['Initech']}/remove")

@@ -12,11 +12,24 @@ from app.db import Base, add_missing_columns, make_engine, make_sessionmaker
 from app.services import sweep_leases
 
 
+def drop_auto_level(Session):
+    """Actions no longer run on their own: saved "auto" levels become "approval"."""
+    from app.models import Task, ToolDefault
+    with Session() as db:
+        for d in db.query(ToolDefault).filter(ToolDefault.level == "auto"):
+            d.level = "approval"
+        for t in db.query(Task):
+            if "auto" in (t.tool_levels or {}).values():
+                t.tool_levels = {k: ("approval" if v == "auto" else v) for k, v in t.tool_levels.items()}
+        db.commit()
+
+
 def create_app(database_url: str | None = None, start_scheduler: bool = True, fetch_transport=None) -> FastAPI:
     engine = make_engine(database_url)
     Base.metadata.create_all(engine)
     add_missing_columns(engine)
     Session = make_sessionmaker(engine)
+    drop_auto_level(Session)
 
     @asynccontextmanager
     async def lifespan(app):

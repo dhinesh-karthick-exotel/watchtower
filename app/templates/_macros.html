@@ -99,7 +99,8 @@
         {% if selected and selected == it.id %}selected{% endif %}>{{ it.name }}</option>{% endfor %}
     </select></label>
   <label class="rbf" id="rb-acc">Account
-    {% if accounts %}<select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
+    {% if accounts %}<select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}
+      {% if accounts|length > 1 %}<option value="__all__">All my accounts ({{ accounts|length }})</option>{% endif %}</select>
     {% else %}<span class="waiting" style="padding:8px 0">No accounts yet{% if user.is_admin %}: <a href="/admin/users/{{ user.id }}">add yours in Admin</a>{% else %}: ask your admin to add them{% endif %}</span>{% endif %}</label>
   {% for it in items %}{% for f in it.input_fields if f != "account" %}
     <label class="rbf rb-x" data-for="{{ it.id }}">{{ f | replace("_", " ") | capitalize }}

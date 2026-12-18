@@ -203,8 +203,9 @@ async def run_picked_task(request: Request, user=Depends(user_dep), db: Session 
         task_id = int(form.get("id", ""))
     except ValueError:
         raise HTTPException(400, "Choose a task")
-    run = S.create_run(db, user, task_id, {k.removeprefix("in_"): v for k, v in form.items() if k.startswith("in_")})
-    return back(f"/runs/{run.id}")
+    inputs = {k.removeprefix("in_"): v for k, v in form.items() if k.startswith("in_")}
+    runs = [S.create_run(db, user, task_id, i) for i in S.for_each_account(db, user, inputs)]
+    return back(f"/runs/{runs[0].id}" if len(runs) == 1 else "/runs")
 
 
 @router.get("/notifications", response_class=HTMLResponse)
@@ -263,7 +264,7 @@ async def decide(action_id: int, request: Request, user=Depends(user_dep), db: S
         edited = dict(action.proposed_payload)
         for k, v in form.items():
             if k.startswith("f__"):
-                edited[k[3:]] = v
+                edited[k[3:]] = v.replace("\r\n", "\n")  # browsers send text boxes with \r\n line breaks
             elif k.startswith("j__"):
                 try:
                     edited[k[3:]] = json.loads(v)

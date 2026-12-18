@@ -84,7 +84,7 @@ runner/   the laptop program
   chat_bridge.py   local MCP bridge for the Claude desktop app and terminal
   desktop_config.py   adds/removes Watchtower in the Claude desktop app settings
   providers/       claude_agent.py (Agent SDK), claude_connectors.py, fake.py (tests)
-tests/    178 tests
+tests/    192 tests
 docs/     TECHNICAL.md, SETUP.md, PRODUCT.md
 ```
 
@@ -94,9 +94,16 @@ docs/     TECHNICAL.md, SETUP.md, PRODUCT.md
 2. The owner's runner claims it (a runner only ever gets its own user's runs) and runs the task with Claude.
    Every tool call and message is sent back as a step.
 3. **Permissions** are enforced by an SDK hook on the laptop and checked again in the app:
-   `off / read / draft / approval / auto`. A task can only be stricter than the user's level, which an admin
-   sets. `auto` is allowed only for Chat to colleagues and Jira comments. Customer email and Salesforce changes
-   always need approval. Unknown tools are denied. Claude has no shell, file or web access.
+   `off / read / draft / approval`. A task can only be stricter than the user's level, which an admin
+   sets. No action runs on its own: every send, post, comment or change (email, Chat, Jira, Salesforce,
+   calendar) needs approval. The old `auto` level is read as `approval`, and saved `auto` settings are changed
+   to `approval` at startup. Exception: a task or workflow switched to **Automatic** (`auto_actions`) runs
+   internal actions without approval: `chat.send_message`, `jira.add_comment`, `jira.create_issue`, and
+   `gmail.send_message` when every to/cc/bcc address is at `INTERNAL_EMAIL_DOMAIN` (default `exotel.com`).
+   Customer emails, `gmail.reply` and Salesforce changes still need approval. Each automatic action is logged as
+   an `auto_action` step and creates a notification. Approved text is compared ignoring `\r\n` vs `\n`
+   (browsers send text boxes with `\r\n`). Claude is also told to take an action only when the task or the run's inputs ask
+   for it; otherwise it only reads and reports. Unknown tools are denied. Claude has no shell, file or web access.
 4. A tool that needs approval is stopped; the exact input is saved; the run is `waiting_approval` and the Claude
    process ends. After approval (the user may edit the input), Claude is resumed and may make **exactly** the
    approved call, **once**. If the runner dies during it, the action is marked **check manually**, never retried.
@@ -191,7 +198,7 @@ people's tasks, runs, skills or knowledge. First admin: `python -m app.admin cre
 | Live replies | wait_for_reply reads real Chat or Gmail threads every 5 min; live reminders |
 | Library | Publish, version, search, rate, comment, copy (with skills / tasks); feedback and stats |
 | UI | Sidebar layout, Home dashboard, Approvals inbox with field editing, Runs list, restyled pages |
-| Quality | 178 tests; end-to-end run with real Claude on sample data (69/69 checks, see TEST-PLAN.md); live Gmail reader check; earlier live checks (Calendar, Chat approval), Claude terminal over MCP |
+| Quality | 192 tests; end-to-end run with real Claude on sample data (69/69 checks, see TEST-PLAN.md); live Gmail reader check; earlier live checks (Calendar, Chat approval), Claude terminal over MCP |
 
 ## 9. Pending (in order)
 

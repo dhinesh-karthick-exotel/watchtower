@@ -40,12 +40,17 @@ def steps(app, run_id) -> list[RunStep]:
 
 
 def test_full_run_with_wait_approval_and_resume(app):
-    set_level(app, ASHA, "chat.send_message", "auto")  # chat to a colleague may run without approval
     client = pair_runner(app, ASHA)
     eng, fake = engine(client, SCRIPT)
     browser_c, run_id = start_run(app)
 
-    # 1. Runs until it asks Priya and waits.
+    # 1. Every action needs approval, even a Chat message to a colleague. Asha approves it; the run asks
+    #    Priya and waits.
+    run(claim_and_handle(client, eng))
+    assert get_run(app, run_id).status == "waiting_approval"
+    with app.state.Session() as db:
+        chat = db.scalar(select(Action).where(Action.run_id == run_id, Action.tool == "chat.send_message"))
+    browser_c.post(f"/actions/{chat.id}/decide", data={"decision": "approve", "payload": json.dumps(chat.proposed_payload)})
     run(claim_and_handle(client, eng))
     r = get_run(app, run_id)
     assert r.status == "waiting_reply" and r.wait["thread"] == "acme-q"
@@ -67,7 +72,7 @@ def test_full_run_with_wait_approval_and_resume(app):
 
     # 3. Asha edits the email and approves it.
     with app.state.Session() as db:
-        action = db.scalar(select(Action).where(Action.run_id == run_id))
+        action = db.scalar(select(Action).where(Action.run_id == run_id, Action.tool == "gmail.send_message"))
     assert action.proposed_payload == EMAIL
     edited = {**EMAIL, "subject": "About your API usage"}
     browser_c.post(f"/actions/{action.id}/decide", data={"decision": "approve", "payload": json.dumps(edited)})
@@ -86,12 +91,12 @@ def test_full_run_with_wait_approval_and_resume(app):
     with app.state.Session() as db:
         assert db.get(Action, action.id).status == "done"
 
-    # Every step is logged, with who approved, and the tokens add up over the 3 turns.
+    # Every step is logged, with who approved, and the tokens add up over the 4 turns.
     kinds = [s.kind for s in steps(app, run_id)]
     for k in ("tool", "reply", "approval", "model", "status"):
         assert k in kinds
     assert any(s.kind == "approval" and s.approved_by == "Asha" for s in steps(app, run_id))
-    assert r.tokens_in == 300 and r.tokens_out == 60 and r.model == "fake"
+    assert r.tokens_in == 400 and r.tokens_out == 80 and r.model == "fake"
     assert r.summary["people_asked"] == ["Priya"]
 
 
@@ -184,3 +189,49 @@ def test_quick_reply_before_wait_started_is_not_missed():
     mock_post("t1", "me", "Question?")
     mock_post("t1", "Priya", "Fast answer")  # arrives before the wait is registered
     assert [m["text"] for m in mock_read_thread("t1", now_iso())] == ["Fast answer"]
+
+
+def test_approved_text_with_browser_line_breaks_is_still_sent(app):
+    """A browser sends text boxes with \r\n; the model calls again with \n. That's the same approved message."""
+    msg = {"to": "dana@acme.example", "subject": "Hi", "body": "Line one\nLine two"}
+    client = pair_runner(app, ASHA)
+    eng, fake = engine(client, [("tool", "gmail.send_message", msg), ("final", "Sent.")])
+    c, run_id = start_run(app)
+    run(claim_and_handle(client, eng))
+    with app.state.Session() as db:
+        action = db.scalar(select(Action).where(Action.run_id == run_id))
+    c.post(f"/actions/{action.id}/decide", data={"decision": "approve", "f__to": msg["to"], "f__subject": "Hi",
+                                                 "f__body": "Line one\r\nLine two"})
+    run(claim_and_handle(client, eng))
+    sent = _mock_file("mock_outbox.json")["sent"]
+    assert len(sent) == 1 and sent[0]["body"] == "Line one\nLine two"
+    with app.state.Session() as db:
+        assert db.get(Action, action.id).status == "done"
+
+
+def test_automatic_task_sends_internal_chat_without_approval_but_asks_for_customer_email(app):
+    from app.models import Notification, Task
+    with app.state.Session() as db:
+        db.get(Task, 1).auto_actions = True
+        db.commit()
+    chat = {"to": "priya@example.com", "text": "FYI", "thread": "t1"}
+    client = pair_runner(app, ASHA)
+    eng, fake = engine(client, [("tool", "chat.send_message", chat), ("tool", "gmail.send_message", EMAIL),
+                                ("final", "x")])
+    eng_bundle_domain = "example.com"  # Asha's colleagues are @example.com in the tests
+    import app.services as S
+    S.INTERNAL_DOMAIN = eng_bundle_domain
+    try:
+        c, run_id = start_run(app)
+        run(claim_and_handle(client, eng))
+    finally:
+        S.INTERNAL_DOMAIN = "exotel.com"
+    # The Chat message ran on its own and was logged, with a notification; the customer email waits.
+    kinds = [(s.kind, s.tool) for s in steps(app, run_id)]
+    assert ("auto_action", "chat.send_message") in kinds
+    assert get_run(app, run_id).status == "waiting_approval"
+    with app.state.Session() as db:
+        assert [a.tool for a in db.scalars(select(Action).where(Action.run_id == run_id))] == ["gmail.send_message"]
+        n = db.scalar(select(Notification).where(Notification.kind == "auto_action"))
+        assert n and "chat.send_message" in n.title and n.link == f"/runs/{run_id}"
+    assert _mock_file("mock_outbox.json").get("sent") is None
