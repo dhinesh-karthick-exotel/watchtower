@@ -16,7 +16,8 @@ router = APIRouter()
 
 
 @router.get("/workflows", response_class=HTMLResponse)
-def workflows_home(request: Request, error: str = "", user=Depends(user_dep), db: Session = Depends(get_db)):
+def workflows_home(request: Request, error: str = "", pick: int = 0, user=Depends(user_dep),
+                   db: Session = Depends(get_db)):
     wfs = db.scalars(select(Workflow).where(Workflow.owner_id == user.id).order_by(Workflow.id)).all()
     wruns = db.scalars(select(WorkflowRun).where(WorkflowRun.owner_id == user.id)
                        .order_by(WorkflowRun.id.desc()).limit(50)).all()
@@ -25,7 +26,11 @@ def workflows_home(request: Request, error: str = "", user=Depends(user_dep), db
     trig = {}
     for t in db.scalars(select(Trigger).where(Trigger.owner_id == user.id, Trigger.target_type == "workflow")):
         trig[t.target_id] = trig.get(t.target_id, 0) + 1
-    return page(request, "workflows.html", user=user, workflows=wfs, wruns=wruns, error=error,
+    last = {}
+    for r in wruns:
+        last.setdefault(r.workflow_id, r)
+    return page(request, "workflows.html", user=user, workflows=wfs, wruns=wruns, error=error, last=last,
+                selected=pick or None,
                 names={w.id: w.name for w in wfs}, accounts=S.user_accounts(db, user.id), triggers=trig,
                 published={w.id: L.published_for(db, "workflow", w.id) for w in wfs})
 
@@ -75,6 +80,18 @@ def workflow_save(request: Request, workflow_id: str = Form(""), name: str = For
             raise
         return editor(request, db, user, wf, error=e.detail, steps=steps or [], form=form)
     return back("/workflows")
+
+
+@router.post("/workflows/run")
+async def workflow_run_picked(request: Request, user=Depends(user_dep), db: Session = Depends(get_db)):
+    """The run bar: the workflow comes from the dropdown."""
+    form = await request.form()
+    try:
+        wf = W.own_workflow(db, user, int(form.get("id", "")))
+    except ValueError:
+        raise HTTPException(400, "Choose a workflow")
+    wr = W.start(db, user, wf, {k.removeprefix("in_"): v for k, v in form.items() if k.startswith("in_")})
+    return back(f"/workflow-runs/{wr.id}")
 
 
 @router.post("/workflows/{wf_id}/start")

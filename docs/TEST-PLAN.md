@@ -45,7 +45,7 @@ sections 4 and 5 below.
 |---|---|---|
 | 1.1 | Sign in. Open every sidebar item | Every page opens with no error. You see only your own tasks and runs |
 | 1.2 | Library → **Get account context** → **Copy to my tasks** | The task editor opens with your copy. The tools are already ticked |
-| 1.3 | Tasks → run your copy for one of your accounts | The run page updates live: Salesforce, usage, health, risk score, then the result. It should take under 2 minutes |
+| 1.3 | Tasks → in the bar at the top pick your copy and one of your accounts → **Run now** (or click **Run** on its row in the list) | The run page updates live: Salesforce, usage, health, risk score, then the result. It should take under 2 minutes |
 | 1.4 | Try running for an account that isn't yours (edit the dropdown value in the browser) | Refused: "not in your account list" |
 | 1.5 | Home | The stats are correct, and recent runs show the finished run |
 

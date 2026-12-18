@@ -179,15 +179,32 @@ def runs_page(request: Request, status: str = "", user=Depends(user_dep), db: Se
 
 
 @router.get("/tasks", response_class=HTMLResponse)
-def tasks_page(request: Request, user=Depends(user_dep), db: Session = Depends(get_db)):
+def tasks_page(request: Request, pick: int = 0, user=Depends(user_dep), db: Session = Depends(get_db)):
     from app import library as L
     from app.models import Trigger
     tasks = db.scalars(select(Task).where(Task.owner_id == user.id).order_by(Task.name)).all()
     trig = {}
     for t in db.scalars(select(Trigger).where(Trigger.owner_id == user.id, Trigger.target_type == "task")):
         trig[t.target_id] = trig.get(t.target_id, 0) + 1
+    last = {}
+    for r in db.scalars(select(Run).where(Run.owner_id == user.id, Run.workflow_run_id.is_(None))
+                        .order_by(Run.id.desc()).limit(500)):
+        last.setdefault(r.task_id, r)
     return page(request, "tasks.html", user=user, tasks=tasks, accounts=S.user_accounts(db, user.id),
-                triggers=trig, published={t.id: L.published_for(db, "task", t.id) for t in tasks})
+                triggers=trig, published={t.id: L.published_for(db, "task", t.id) for t in tasks},
+                last=last, selected=pick or None)
+
+
+@router.post("/tasks/run")
+async def run_picked_task(request: Request, user=Depends(user_dep), db: Session = Depends(get_db)):
+    """The run bar: the task comes from the dropdown."""
+    form = await request.form()
+    try:
+        task_id = int(form.get("id", ""))
+    except ValueError:
+        raise HTTPException(400, "Choose a task")
+    run = S.create_run(db, user, task_id, {k.removeprefix("in_"): v for k, v in form.items() if k.startswith("in_")})
+    return back(f"/runs/{run.id}")
 
 
 @router.get("/notifications", response_class=HTMLResponse)

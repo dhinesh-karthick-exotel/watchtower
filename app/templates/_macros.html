@@ -89,3 +89,45 @@
   </form>
 </div>
 {%- endmacro %}
+
+{# One "run" bar: pick what to run, the account, and any extra inputs that item needs. Posts id + in_* fields. #}
+{% macro run_bar(items, accounts, user, action, label, selected=None, button="Run now") %}
+<form method="post" action="{{ action }}" class="card runbar" id="runbar">
+  <label class="rbf">{{ label }}
+    <select name="id" id="rb-item" required>
+      {% for it in items %}<option value="{{ it.id }}" data-account="{{ 1 if 'account' in it.input_fields else 0 }}"
+        {% if selected and selected == it.id %}selected{% endif %}>{{ it.name }}</option>{% endfor %}
+    </select></label>
+  <label class="rbf" id="rb-acc">Account
+    {% if accounts %}<select name="in_account">{% for a in accounts %}<option>{{ a }}</option>{% endfor %}</select>
+    {% else %}<span class="waiting" style="padding:8px 0">No accounts yet{% if user.is_admin %}: <a href="/admin/users/{{ user.id }}">add yours in Admin</a>{% else %}: ask your admin to add them{% endif %}</span>{% endif %}</label>
+  {% for it in items %}{% for f in it.input_fields if f != "account" %}
+    <label class="rbf rb-x" data-for="{{ it.id }}">{{ f | replace("_", " ") | capitalize }}
+      <input name="in_{{ f }}" placeholder="{{ f | replace('_', ' ') }}" style="min-width:220px"></label>
+  {% endfor %}{% endfor %}
+  <button class="pri">{{ icon("play") }} {{ button }}</button>
+</form>
+<script>
+(function () {
+  const sel = document.getElementById("rb-item"), acc = document.getElementById("rb-acc");
+  function show() {
+    const opt = sel.options[sel.selectedIndex];
+    acc.style.display = opt && opt.dataset.account === "1" ? "" : "none";
+    acc.querySelectorAll("select").forEach(s => s.disabled = acc.style.display === "none");
+    document.querySelectorAll(".rb-x").forEach(l => {
+      const on = l.dataset.for === sel.value;
+      l.style.display = on ? "" : "none";
+      l.querySelectorAll("input").forEach(i => i.disabled = !on);
+    });
+  }
+  sel.addEventListener("change", show); show();
+  document.addEventListener("click", e => {  // "Run" links in the list below pick that item here
+    const a = e.target.closest("[data-pick]");
+    if (!a) return;
+    e.preventDefault(); sel.value = a.dataset.pick; show();
+    document.getElementById("runbar").scrollIntoView({behavior: "smooth", block: "center"});
+    const first = document.querySelector('.rb-x[data-for="' + sel.value + '"] input'); (first || sel).focus();
+  });
+})();
+</script>
+{% endmacro %}

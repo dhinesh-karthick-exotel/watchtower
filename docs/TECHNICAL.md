@@ -84,7 +84,7 @@ runner/   the laptop program
   chat_bridge.py   local MCP bridge for the Claude desktop app and terminal
   desktop_config.py   adds/removes Watchtower in the Claude desktop app settings
   providers/       claude_agent.py (Agent SDK), claude_connectors.py, fake.py (tests)
-tests/    150 tests
+tests/    157 tests
 docs/     TECHNICAL.md, SETUP.md, PRODUCT.md
 ```
 
@@ -191,7 +191,7 @@ people's tasks, runs, skills or knowledge. First admin: `python -m app.admin cre
 | Live replies | wait_for_reply reads real Chat or Gmail threads every 5 min; live reminders |
 | Library | Publish, version, search, rate, comment, copy (with skills / tasks); feedback and stats |
 | UI | Sidebar layout, Home dashboard, Approvals inbox with field editing, Runs list, restyled pages |
-| Quality | 150 tests; end-to-end run with real Claude on sample data (69/69 checks, see TEST-PLAN.md); live Gmail reader check; earlier live checks (Calendar, Chat approval), Claude terminal over MCP |
+| Quality | 157 tests; end-to-end run with real Claude on sample data (69/69 checks, see TEST-PLAN.md); live Gmail reader check; earlier live checks (Calendar, Chat approval), Claude terminal over MCP |
 
 ## 9. Pending (in order)
 
