@@ -149,3 +149,33 @@ def test_query_needs_the_account_to_be_one_of_yours():
 def test_query_sample_data():
     out = asyncio.run(T.m_sf_query({"account": "Initech", "object": "Case", "fields": "Subject"}))
     assert out["total"] == 1 and out["records"][0]["Priority"] == "P1"
+
+
+def test_salesforce_events_only_look_at_my_accounts(monkeypatch):
+    asked = []
+
+    async def cust(name):
+        if name == "Nope":
+            raise T.ToolError("No Salesforce customer account matches")
+        return {"Id": "C1", "Name": name + "©"}
+
+    async def ids(c):
+        return ["C1", "T1"]
+
+    async def query(q):
+        asked.append(q)
+        if "FROM Case" in q:
+            return [{"Id": "500A", "CaseNumber": "9", "Subject": "Down", "Priority": "P1", "Status": "New",
+                     "CreatedDate": "2026-12-21T10:00:00Z"}]
+        return [{"Id": "h1", "OpportunityId": "006A", "Opportunity": {"Name": "Renewal"}, "OldValue": "Proposal",
+                 "NewValue": "Closed Lost", "CreatedDate": "2026-12-21T10:00:00Z"},
+                {"Id": "h2", "OpportunityId": "006B", "Opportunity": {"Name": "Upsell"}, "OldValue": "Qualify",
+                 "NewValue": "Proposal", "CreatedDate": "2026-12-21T10:00:00Z"}]
+    monkeypatch.setattr(T, "find_customer", cust)
+    monkeypatch.setattr(T, "account_ids", ids)
+    monkeypatch.setattr(T, "sf_query", query)
+    cases = asyncio.run(T.sf_events("sf.case", "P1", ["Meesho", "Nope"]))
+    assert [c["account"] for c in cases] == ["Meesho"] and "AccountId IN ('C1', 'T1')" in asked[0]
+    assert "Priority = 'P1'" in asked[0]
+    opps = asyncio.run(T.sf_events("sf.opportunity", "closed lost", ["Meesho"]))
+    assert [o["id"] for o in opps] == ["h1"] and "Proposal → Closed Lost" in opps[0]["title"]

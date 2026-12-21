@@ -26,6 +26,7 @@ class Reader(Protocol):
     async def search_emails(self, query: str) -> list[dict]: ...  # [{"id", "from", "subject", "text"}]
     async def read_thread(self, channel: str, thread: str, since_iso: str) -> list[dict]: ...  # [{"from","text","at"}]
     async def send_chat(self, space: str, text: str) -> None: ...
+    async def check_event(self, source: str, filter_text: str) -> list[dict]: ...  # [{"id","title","text",...}]
 
 
 def parse_json_list(text: str) -> list[dict]:
@@ -77,7 +78,25 @@ def _mock_match(m: dict, query: str) -> bool:
     return True
 
 
+def mock_event(source: str, title: str, text: str = "", sender: str = "", account: str = "") -> str:
+    """Make something happen on a platform in sample-data mode (tests and demos)."""
+    box = _store("mock_events.json")
+    items = box.setdefault(source, [])
+    item_id = f"{source}-{len(items) + 1}"
+    items.append({"id": item_id, "title": title, "text": text, "from": sender, "at": now_iso(),
+                  **({"account": account} if account else {})})
+    _save("mock_events.json", box)
+    return item_id
+
+
 class MockReader:
+    async def check_event(self, source: str, filter_text: str) -> list[dict]:
+        f = (filter_text or "").lower()
+        if re.search(r"[=:<>]", f):  # a query language (JQL, Gmail, Drive): sample data can't run it
+            f = ""
+        items = _store("mock_events.json").get(source, [])
+        return [i for i in items if not f or f in (i["title"] + " " + i["text"]).lower()][-20:][::-1]
+
     async def search_emails(self, query: str) -> list[dict]:
         return [m for m in _store("mock_inbox.json").get("messages", []) if _mock_match(m, query)][-20:]
 
@@ -170,6 +189,13 @@ class ClaudeReader:
                 '{"from": "<sender name and email if shown>", "text": "<message, at most '
                 f'{MAX_TEXT} characters>", "at": "<ISO 8601 UTC time>"}}.'))
         return parse_json_list(text)
+
+    async def check_event(self, source: str, filter_text: str) -> list[dict]:
+        from shared import events as E
+        src = E.BY_ID.get(source)
+        if not src or not src.tools:
+            raise ToolError(f"Unknown event source {source}")
+        return parse_json_list(await self._run(list(src.tools), E.check_prompt(src, filter_text)))
 
     async def send_chat(self, space: str, text: str) -> None:
         await self._run(["chat.send_message"],

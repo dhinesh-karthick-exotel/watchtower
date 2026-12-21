@@ -124,6 +124,18 @@ def wait_checked(run_id: int, runner: Runner = Depends(get_runner), db: Session 
     return {"ok": True}
 
 
+@router.get("/event-watches", response_model=list[P.EventWatchOut])
+def event_watches(runner: Runner = Depends(get_runner), db: Session = Depends(get_db)):
+    accounts = S.user_accounts(db, runner.user_id)
+    return [P.EventWatchOut(**w, accounts=accounts) for w in T.due_watches(db, runner.user_id)]
+
+
+@router.post("/event-watches/{key}/found")
+def events_found(key: str, body: P.EventsFoundIn, runner: Runner = Depends(get_runner),
+                 db: Session = Depends(get_db)):
+    return {"started": T.events_found(db, runner.user_id, key, body.items, body.error)}
+
+
 @router.get("/email-triggers", response_model=list[P.EmailTriggerOut])
 def email_triggers(runner: Runner = Depends(get_runner), db: Session = Depends(get_db)):
     return [P.EmailTriggerOut(id=t.id, query=T.gmail_query(t.config), baseline=not t.baseline_done)

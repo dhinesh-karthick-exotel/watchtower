@@ -354,6 +354,20 @@ class Engine:
                 found = P.EmailsFoundIn(error=f"Gmail check failed: {e}")
             await self.client.emails_found(t.id, found)
 
+    async def check_events(self):
+        """Event triggers and workflows waiting on an event: check each platform with this person's logins."""
+        for w in await self.client.event_watches():
+            try:
+                if w.source.startswith("sf.") and not self.mock:
+                    from runner.tools import sf_events
+                    items = await sf_events(w.source, w.filter, w.accounts)
+                else:
+                    items = await self.reader.check_event(w.source, w.filter)
+                found = P.EventsFoundIn(items=items)
+            except Exception as e:
+                found = P.EventsFoundIn(error=f"Check failed: {e}")
+            await self.client.events_found(w.key, found)
+
     async def deliver_notifications(self):
         mac = await self.client.take_notifications("mac")
         for n in mac.items:

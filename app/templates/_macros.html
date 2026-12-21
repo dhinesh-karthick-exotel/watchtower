@@ -22,11 +22,11 @@
 
 {% macro pill(status) -%}
 {%- set cls = {"queued": "gry", "running": "blu", "waiting_approval": "amb", "waiting_reply": "pur", "interrupted": "amb",
-  "done": "grn", "failed": "red", "cancelled": "gry", "waiting_step": "blu", "waiting_time": "gry", "rejected": "red",
+  "done": "grn", "failed": "red", "cancelled": "gry", "waiting_step": "blu", "waiting_time": "gry", "waiting_event": "pur", "rejected": "red",
   "pending": "amb", "waiting": "amb", "skipped": "gry", "approved": "grn", "executing": "blu", "check_manually": "red", "proposal": "pur"} -%}
 {%- set text = {"queued": "Queued", "running": "Running", "waiting_approval": "Needs approval", "waiting_reply": "Waiting for reply",
   "interrupted": "Interrupted", "done": "Done", "failed": "Failed", "cancelled": "Cancelled", "waiting_step": "Running",
-  "waiting_time": "Waiting", "rejected": "Rejected", "pending": "Needs approval", "waiting": "Waiting", "skipped": "Skipped", "approved": "Approved",
+  "waiting_time": "Waiting", "waiting_event": "Waiting for event", "rejected": "Rejected", "pending": "Needs approval", "waiting": "Waiting", "skipped": "Skipped", "approved": "Approved",
   "executing": "Executing", "check_manually": "Check manually", "proposal": "Proposal"} -%}
 <span class="pill p-{{ cls.get(status, 'gry') }}">{{ text.get(status, status) }}</span>
 {%- endmacro %}

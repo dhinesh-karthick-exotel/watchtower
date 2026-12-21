@@ -32,15 +32,15 @@ background and comes back for a decision only when needed.
 
 | Feature | What it gives you |
 |---|---|
-| **Tasks** | Describe work once; pick exactly which tools it may use and how strictly (read only, draft only, or ask me first). Nothing is sent, posted or changed without your approval, and only when the task asks for it. Switch a task or workflow to **Automatic** to let internal actions (Chat, Jira, emails to @exotel.com) go without asking; you get a notification each time, and customer emails and Salesforce changes still ask |
+| **Tasks** | Describe work once; for each platform (Salesforce, Gmail, Chat, Calendar, Drive, Sheets, Meetings, Jira, Confluence) turn on **Read** and tick the actions it may take. Nothing is sent, posted or changed without your approval, and only when the task asks for it. Switch a task or workflow to **Automatic** to let internal actions (Chat, Jira, emails to @exotel.com) go without asking; you get a notification each time, and customer emails and Salesforce changes still ask |
 | **Runs** | Start a task or workflow from one bar at the top of its page (pick it, pick the account or "All my accounts" for one run per account, Run now; extra inputs appear when needed), with your saved ones listed below; watch each step live; add a note the agent reads at its next step; cancel; resume after an interruption |
 | **Approvals** | See the exact email or update before it happens; edit it; approve or reject. Customer emails and Salesforce changes always need approval |
 | **Asking colleagues and waiting** | The agent can message a colleague in Chat or email and wait for the reply (checked every 5 minutes, with a deadline and an optional reminder), then continue |
-| **Triggers** | Run things without pressing Run: every weekday at 9:00 (optionally once per account), when a customer emails, or when another system calls a link |
+| **Triggers** | Run things without pressing Run: every weekday at 9:00 (optionally once per account), when something happens (a customer emails, a Chat message, a meeting ends, a Jira issue changes, a new Salesforce case...), or when another system calls a link |
 | **Notifications** | A Mac notification and/or a Google Chat message when something needs you; a bell in the app |
 | **Library** | Share tasks, workflows and skills with the team; copy, rate and comment. See success rate and time saved |
 | **"How did it go?"** | Rate each finished run (right / partly / no, edits needed, minutes saved) so we can measure value |
-| **Workflows** | Chain steps: run a task, call one tool, check a condition ("usage dropped more than 20%?"), wait for approval, wait some hours. Later steps use earlier results |
+| **Workflows** | Chain steps: run a task, call one tool, check a condition (a value, a situation in plain words like "does the customer sound unhappy?", or "is there an open P1 case?"), wait for approval, wait some hours, or wait for an event. Any step can be the start; an **Event** start step starts the workflow when something happens on any platform. Later steps use earlier results |
 | **Skills** | Reusable how-tos ("how we write a renewal email") attached to tasks |
 | **Knowledge** | Upload PDFs, Word files or links (playbooks, pricing, product docs). The agent searches them by meaning and cites the page |
 | **Claude chat** | From the Claude desktop app or terminal: "start the renewal check for Acme", "what's waiting for me?" |

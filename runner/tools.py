@@ -64,10 +64,10 @@ MOCK_CONTACTS = {
     "Initech": [{"Name": "Bill L.", "Title": "Manager", "Email": "bill@initech.example"}],
 }
 MOCK_CASES = {
-    "Acme Corp": [{"CaseNumber": "00001", "Subject": "Calls dropping in IVR", "Status": "Open", "Priority": "P2",
+    "Acme Corp": [{"Id": "5000000000001AAAAA", "CaseNumber": "00001", "Subject": "Calls dropping in IVR", "Status": "Open", "Priority": "P2",
                    "IsClosed": False, "CreatedDate": "2026-12-10", "Issue_Category__c": "Voice"}],
     "Globex": [],
-    "Initech": [{"CaseNumber": "00002", "Subject": "Outage on SMS route", "Status": "Open", "Priority": "P1",
+    "Initech": [{"Id": "5000000000002AAAAA", "CaseNumber": "00002", "Subject": "Outage on SMS route", "Status": "Open", "Priority": "P1",
                  "IsClosed": False, "IsEscalated": True, "CreatedDate": "2026-12-01", "Issue_Category__c": "SMS"}],
 }
 MOCK_OPPS = {
@@ -328,6 +328,141 @@ async def sf_update_opp(a):
     return {"updated": a["opportunity_id"], "fields": a["fields"]}
 
 
+# ---------- case and activity tools ----------
+CASE_UPDATE_FIELDS = {"Status", "Priority"}
+ACTIVITY_TYPES = {"Call", "Meeting", "Email", "Other"}
+
+
+def sf_text(v, limit: int = 4000) -> str:
+    """Free text for `sf data ... --values`: single-quoted, so its own quotes and backslashes are swapped out."""
+    return "'" + str(v)[:limit].replace("\\", "/").replace("'", "\u2019") + "'"
+
+
+def check_case_id(a: dict) -> str:
+    cid = str(a.get("case_id", ""))
+    if not SF_ID.match(cid):
+        raise ToolError("case_id is not a Salesforce id")
+    return cid
+
+
+async def own_case(a: dict) -> tuple[dict, str]:
+    """The case must belong to this customer account or one of its sub-accounts."""
+    cid = check_case_id(a)
+    c = await find_customer(a["account"])
+    ids = ", ".join(soql_str(i) for i in await account_ids(c))
+    if not await sf_query(f"SELECT Id FROM Case WHERE Id = {soql_str(cid)} AND AccountId IN ({ids})"):
+        raise ToolError("That case does not belong to this account")
+    return c, cid
+
+
+async def sf_get_case(a):
+    _, cid = await own_case(a)
+    rows = await sf_query(f"SELECT Id, CaseNumber, Subject, Status, Priority, Description, CreatedDate, ClosedDate, "
+                          f"Account.Name, Owner.Name, (SELECT CommentBody, CreatedDate, CreatedBy.Name "
+                          f"FROM CaseComments ORDER BY CreatedDate DESC LIMIT 20) FROM Case WHERE Id = {soql_str(cid)}")
+    return _clean(rows[0]) if rows else {}
+
+
+async def sf_update_case(a):
+    fields = a.get("fields") or {}
+    if not fields or set(fields) - CASE_UPDATE_FIELDS:
+        raise ToolError(f"Only these fields can be updated: {', '.join(sorted(CASE_UPDATE_FIELDS))}")
+    _, cid = await own_case(a)
+    await run_sf("data", "update", "record", "--sobject", "Case", "--record-id", cid,
+                 "--values", " ".join(f"{k}={sf_text(v, 80)}" for k, v in fields.items()))
+    return {"updated": cid, "fields": fields}
+
+
+async def sf_add_case_comment(a):
+    if not str(a.get("comment") or "").strip():
+        raise ToolError("Write the comment")
+    _, cid = await own_case(a)
+    r = await run_sf("data", "create", "record", "--sobject", "CaseComment",
+                     "--values", f"ParentId={cid} CommentBody={sf_text(a['comment'])}")
+    return {"case": cid, "comment_id": r.get("id")}
+
+
+def check_activity(a: dict):
+    if not str(a.get("subject") or "").strip():
+        raise ToolError("Give the activity a subject")
+    if a.get("type", "Other") not in ACTIVITY_TYPES:
+        raise ToolError(f"type must be one of {', '.join(sorted(ACTIVITY_TYPES))}")
+    if a.get("date") and not re.match(r"^\d{4}-\d{2}-\d{2}$", str(a["date"])):
+        raise ToolError("date must be YYYY-MM-DD")
+
+
+async def sf_log_activity(a):
+    check_activity(a)
+    c = await find_customer(a["account"])
+    values = (f"WhatId={c['Id']} Subject={sf_text(a['subject'], 250)} Description={sf_text(a.get('description', ''))} "
+              f"Status='Completed' TaskSubtype='Task' Type={sf_text(a.get('type', 'Other'), 40)}"
+              + (f" ActivityDate={a['date']}" if a.get("date") else ""))
+    r = await run_sf("data", "create", "record", "--sobject", "Task", "--values", values)
+    return {"logged": r.get("id"), "account": c["Name"]}
+
+
+def _mock_case(a: dict) -> dict:
+    cid = check_case_id(a)
+    case = next((x for x in MOCK_CASES.get(a["account"], []) if x.get("Id") == cid), None)
+    if not case:
+        raise ToolError("That case does not belong to this account")
+    return case
+
+
+async def m_sf_get_case(a):
+    return {**_mock_case(a), "CaseComments": []}
+
+
+async def m_sf_update_case(a):
+    if not a.get("fields") or set(a["fields"]) - CASE_UPDATE_FIELDS:
+        raise ToolError(f"Only these fields can be updated: {', '.join(sorted(CASE_UPDATE_FIELDS))}")
+    _mock_case(a)
+    return _outbox("sf_case_updates", a)
+
+
+async def m_sf_add_case_comment(a):
+    _mock_case(a)
+    return _outbox("sf_case_comments", a)
+
+
+async def m_sf_log_activity(a):
+    check_activity(a)
+    return _outbox("sf_activities", a)
+
+
+async def sf_events(source: str, filter_text: str, accounts: list[str]) -> list[dict]:
+    """New cases / opportunity stage changes in the last 2 days on the person's own customer accounts."""
+    flt = (filter_text or "").strip()
+    out = []
+    for name in accounts[:50]:
+        try:
+            c = await find_customer(name)
+        except ToolError:
+            continue
+        ids = ", ".join(soql_str(i) for i in await account_ids(c))
+        if source == "sf.case":
+            rows = await sf_query(
+                f"SELECT Id, CaseNumber, Subject, Priority, Status, Description, CreatedDate FROM Case WHERE "
+                f"AccountId IN ({ids}) AND CreatedDate = LAST_N_DAYS:2"
+                + (f" AND Priority = {soql_str(flt)}" if flt else "") + " ORDER BY CreatedDate DESC LIMIT 20")
+            out += [{"id": r["Id"], "title": f"Case {r.get('CaseNumber')}: {r.get('Subject')}",
+                     "text": f"Priority {r.get('Priority')}, {r.get('Status')}. {(r.get('Description') or '')[:1500]}",
+                     "at": r.get("CreatedDate"), "account": name, "case_id": r["Id"]} for r in rows]
+        elif source == "sf.opportunity":
+            rows = await sf_query(
+                f"SELECT Id, OpportunityId, Opportunity.Name, OldValue, NewValue, CreatedDate FROM "
+                f"OpportunityFieldHistory WHERE Field = 'StageName' AND Opportunity.AccountId IN ({ids}) AND "
+                f"CreatedDate = LAST_N_DAYS:2 ORDER BY CreatedDate DESC LIMIT 20")
+            out += [{"id": r["Id"], "title": f"{(r.get('Opportunity') or {}).get('Name')}: {r.get('OldValue')} → "
+                                              f"{r.get('NewValue')}",
+                     "text": f"Stage changed from {r.get('OldValue')} to {r.get('NewValue')}", "at": r.get("CreatedDate"),
+                     "account": name, "opportunity_id": r.get("OpportunityId")}
+                    for r in rows if not flt or str(r.get("NewValue", "")).lower() == flt.lower()]
+        else:
+            raise ToolError(f"Unknown Salesforce event {source}")
+    return out
+
+
 async def m_sf_cases(a):
     return {"account": a["account"], **summarize_cases(MOCK_CASES.get(a["account"], []), int(a.get("days") or 90))}
 
@@ -513,6 +648,14 @@ IMPLS: dict[str, Impl] = {
                           "limit": N, "account_field": S}, ["account", "object", "fields"]),
                      m_sf_query, sf_query_tool),
     "sf.update_opportunity": Impl(OPP_UPDATE, m_sf_update, sf_update_opp),
+    "sf.get_case": Impl(obj({"account": S, "case_id": S}, ["account", "case_id"]), m_sf_get_case, sf_get_case),
+    "sf.update_case": Impl(obj({"account": S, "case_id": S,
+                                "fields": {"type": "object", "description": "Status and/or Priority"}},
+                               ["account", "case_id", "fields"]), m_sf_update_case, sf_update_case),
+    "sf.add_case_comment": Impl(obj({"account": S, "case_id": S, "comment": S}, ["account", "case_id", "comment"]),
+                                m_sf_add_case_comment, sf_add_case_comment),
+    "sf.log_activity": Impl(obj({"account": S, "subject": S, "description": S, "type": S, "date": S},
+                                ["account", "subject"]), m_sf_log_activity, sf_log_activity),
     # Sample data now, same interface later: identical in mock and live mode.
     "platform.get_usage_trend": Impl(ACCOUNT, _bind(sample, SAMPLE_USAGE), _bind(sample, SAMPLE_USAGE)),
     "platform.get_consumption": Impl(ACCOUNT, _bind(sample, SAMPLE_CONSUMPTION), _bind(sample, SAMPLE_CONSUMPTION)),

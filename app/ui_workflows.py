@@ -42,13 +42,17 @@ def _js(value) -> str:
 
 def editor(request, db, user, wf, error="", steps=None, form=None):
     tasks = db.scalars(select(Task).where(Task.owner_id == user.id).order_by(Task.id)).all()
-    tools = [dict(id=t.id, kind=t.kind, group=t.group) for t in TOOLS
+    tools = [dict(id=t.id, kind=t.kind, group=t.group, label=t.description.rstrip(".")) for t in TOOLS
              if not t.always_on and t.id not in W.NO_TOOL_STEP]
+    from app.triggers import WEEKDAYS
+    from shared import events as E
+    start = (form or {}).get("start") or (wf.start_step if wf else "")
     return page(request, "workflow_edit.html", user=user, wf=wf, error=error, form=form or {},
                 steps_json=_js(steps if steps is not None else (wf.steps if wf else [])),
                 tasks_json=_js([dict(id=t.id, name=t.name, input_fields=t.input_fields,
                                             tools=sorted((t.tool_levels or {}).keys())) for t in tasks]),
-                tools_json=_js(tools), ops_json=_js(W.OPS))
+                tools_json=_js(tools), ops_json=_js(W.OPS), events_json=_js(E.for_screens()),
+                platforms_json=_js(W.platforms()), weekdays_json=_js(WEEKDAYS), start_json=_js(start))
 
 
 @router.get("/workflows/new", response_class=HTMLResponse)
@@ -64,17 +68,18 @@ def workflow_edit(wf_id: int, request: Request, user=Depends(user_dep), db: Sess
 @router.post("/workflows/save")
 def workflow_save(request: Request, workflow_id: str = Form(""), name: str = Form(""), description: str = Form(""),
                   input_fields: str = Form(""), steps_json: str = Form("[]"), auto_actions: str = Form(""),
+                  start: str = Form(""),
                   user=Depends(user_dep), db: Session = Depends(get_db)):
     wf = W.own_workflow(db, user, int(workflow_id)) if workflow_id else None
     try:
         steps = json.loads(steps_json)
     except json.JSONDecodeError:
         steps = None
-    form = dict(name=name, description=description, input_fields=input_fields)
+    form = dict(name=name, description=description, input_fields=input_fields, start=start)
     try:
         if steps is None:
             raise HTTPException(400, "The steps could not be read")
-        wf = W.save(db, user, wf, name, description, input_fields, steps)
+        wf = W.save(db, user, wf, name, description, input_fields, steps, start)
         wf.auto_actions = auto_actions == "on"
         db.commit()
     except HTTPException as e:

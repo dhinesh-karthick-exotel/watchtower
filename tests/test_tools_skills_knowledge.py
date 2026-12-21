@@ -121,8 +121,24 @@ def test_runner_reports_catalog_and_editor_shows_it(app):
     eng, _ = engine(client, [], mock=False, connected=GMAIL)
     run(client.catalog(eng.catalog()))
     page = browser(app, ASHA).get("/tasks/new").text
-    assert "gmail.send_message" in page and "claude.ai connector" in page
+    assert 'value="gmail.send_message"' in page and "✓ ready" in page
     assert "connect Google Chat in claude.ai" in page
+
+
+def test_simple_picker_read_switch_gives_all_read_tools_and_ticked_actions(app):
+    from app.models import Task
+    from shared.catalog import TOOLS
+    c = browser(app, ASHA)
+    page = c.get("/tasks/1/edit").text
+    assert 'name="read" value="Gmail"' in page and 'name="level_' not in page  # no per-tool dropdowns
+    r = c.post("/tasks/save", data={"task_id": "1", "name": "Picker", "read": ["Salesforce", "Jira"],
+                                    "tools": ["gmail.send_message", "wait_for_reply"]}, follow_redirects=False)
+    assert r.status_code == 303
+    with app.state.Session() as db:
+        chosen = set(db.get(Task, 1).tool_levels)
+    reads = {t.id for t in TOOLS if t.kind == "READ" and t.group in ("Salesforce", "Jira")}
+    assert chosen == reads | {"gmail.send_message", "wait_for_reply"}
+    assert "sf.query" in chosen and "sf.update_case" not in chosen and "gmail.search_threads" not in chosen
 
 
 # ---------- task editor ----------
