@@ -108,6 +108,7 @@ async def run():
                 last_side = time.monotonic()
                 await engine.deliver_notifications()
                 await engine.check_email_triggers()
+                await engine.check_events()
             await engine.check_waits()
             bundle = await client.claim()
             if bundle:

@@ -4,6 +4,7 @@
 <form method="post" action="/workflows/save" id="wf-form">
   <input type="hidden" name="workflow_id" value="{{ wf.id if wf else '' }}">
   <input type="hidden" name="steps_json" id="steps_json">
+  <input type="hidden" name="start" id="start_step">
   <div class="card">
     <p><b>Name</b><br><input name="name" size="60" value="{{ form.name if form.name is defined else (wf.name if wf else '') }}"></p>
     <p><b>Description</b><br><input name="description" size="90" value="{{ form.description if form.description is defined else (wf.description if wf else '') }}"></p>
@@ -20,6 +21,7 @@
     <button type="button" data-add="condition">Condition</button>
     <button type="button" data-add="approval">Approval</button>
     <button type="button" data-add="wait">Wait</button>
+    <button type="button" data-add="event">Event</button>
   </div>
   <div class="card">
     <h3>Approvals</h3>
@@ -40,13 +42,16 @@
 {% endif %}
 <script>
 const TASKS = {{ tasks_json | safe }}, TOOLS = {{ tools_json | safe }}, OPS = {{ ops_json | safe }};
+const EVENTS = {{ events_json | safe }}, PLATFORMS = {{ platforms_json | safe }}, WEEKDAYS = {{ weekdays_json | safe }};
 let steps = {{ steps_json | safe }};
+let start = {{ start_json | safe }} || (steps[0] && steps[0].id) || "";
 const HELP = {
   task: "Runs one of your tasks. Its tools can be narrowed for this step only.",
   tool: "Calls one tool once with this exact input. Write actions still follow your approval rules.",
-  condition: "Compares two values and goes to one step or another.",
+  condition: "Checks a value, a situation in plain words, or whether something happened, and goes one way or the other.",
   approval: "Pauses until you approve or reject.",
-  wait: "Pauses for some hours, then carries on."
+  wait: "Pauses for some hours, then carries on.",
+  event: "Something happens on a platform. As the start step it starts the workflow; later it waits for it."
 };
 
 function el(tag, attrs = {}, ...kids) {
@@ -65,7 +70,12 @@ function text(step, key, attrs = {}) {
 }
 function select(step, key, options, onchange) {
   const s = el("select");
-  options.forEach(([v, t]) => { const o = el("option", {value: v, text: t}); if (String(step[key] ?? "") === String(v)) o.selected = true; s.append(o); });
+  let group = null;
+  options.forEach(([v, t, g]) => {
+    const o = el("option", {value: v, text: t}); if (String(step[key] ?? "") === String(v)) o.selected = true;
+    if (g) { if (!group || group.label !== g) { group = el("optgroup", {label: g}); s.append(group); } group.append(o); }
+    else s.append(o);
+  });
   if (step[key] === undefined && options.length) step[key] = options[0][0];
   s.addEventListener("change", () => { step[key] = s.value; if (onchange) onchange(); }); return s;
 }
@@ -82,12 +92,17 @@ function render() {
     inputs.map(f => `{{ '{{' }}input.${f}{{ '}}' }}`).concat(steps.map(s => `{{ '{{' }}steps.${s.id}.output{{ '}}' }}`)).join("  ");
   steps.forEach((s, i) => {
     const card = el("div", {class: "card"});
+    const isStart = s.id === start;
+    const radio = el("input", {type: "radio", name: "startpick"}); radio.checked = isStart;
+    radio.addEventListener("change", () => { start = s.id; render(); });
+    if (isStart) card.style.borderLeft = "4px solid var(--accent)";
     card.append(el("div", {},
       el("b", {text: `${i + 1}. `}), el("span", {class: "status", text: s.type}), " ",
+      el("label", {class: "sm"}, radio, isStart ? " Start step" : " Start here"), " ",
       el("span", {class: "muted", text: `id ${s.id} · ${HELP[s.type]}`}), " ",
       el("button", {type: "button", text: "↑", onclick: () => { if (i) { [steps[i - 1], steps[i]] = [steps[i], steps[i - 1]]; render(); } }}),
       el("button", {type: "button", text: "↓", onclick: () => { if (i < steps.length - 1) { [steps[i + 1], steps[i]] = [steps[i], steps[i + 1]]; render(); } }}),
-      el("button", {type: "button", text: "Remove", onclick: () => { steps.splice(i, 1); render(); }})));
+      el("button", {type: "button", text: "Remove", onclick: () => { steps.splice(i, 1); if (start === s.id) start = steps[0] ? steps[0].id : ""; render(); }})));
     card.append(field("Step name", text(s, "name")));
     if (s.type === "task") {
       if (!TASKS.length) card.append(el("p", {class: "waiting", text: "Create a task first."}));
@@ -109,19 +124,48 @@ function render() {
         card.append(tl);
       }
     } else if (s.type === "tool") {
-      card.append(field("Tool", select(s, "tool", TOOLS.map(t => [t.id, `${t.id} (${t.kind})`]))));
+      card.append(field("Tool", select(s, "tool", TOOLS.map(t => [t.id, `${t.label}${t.kind === "READ" ? "" : " (action)"}`, t.group]))));
       if (typeof s.input === "object") s.input = JSON.stringify(s.input, null, 2);
       card.append(field("Input (JSON)", text(s, "input", {rows: 4})));
     } else if (s.type === "condition") {
-      card.append(field("Check", text(s, "left", {placeholder: "e.g. {{ '{{' }}steps.s1.output{{ '}}' }}"})));
-      card.append(field("Comparison", select(s, "op", OPS.map(o => [o, o.replace("_", " ")]))));
-      card.append(field("Value", text(s, "right")));
+      s.check = s.check || "value";
+      card.append(field("Check", select(s, "check", [["value", "a value (equals, contains, more than…)"],
+        ["situation", "a situation, in plain words (Claude judges it)"],
+        ["event", "whether something happened on a platform"]], render)));
+      if (s.check === "value") {
+        card.append(field("Value to check", text(s, "left", {placeholder: "e.g. {{ '{{' }}steps.s1.output{{ '}}' }}"})));
+        card.append(field("Comparison", select(s, "op", OPS.map(o => [o, o.replaceAll("_", " ")]))));
+        card.append(field("Compare with", text(s, "right")));
+      } else {
+        card.append(field("Yes/no question", text(s, "question", {rows: 2, placeholder: s.check === "situation"
+          ? "e.g. Does the customer sound unhappy or ready to leave?"
+          : "e.g. Is there an open P1 case for {{ '{{' }}input.account{{ '}}' }}? / Has Dana replied to the renewal email since Monday?"})));
+        if (s.check === "situation") card.append(field("About this text", text(s, "about", {rows: 2, placeholder: "e.g. {{ '{{' }}steps.s1.output{{ '}}' }}"})));
+        else card.append(field("Look in", select(s, "platform", PLATFORMS.map(p => [p, p]))));
+      }
       card.append(field("If yes, go to", select(s, "then", targets(s.id))));
       card.append(field("If no, go to", select(s, "otherwise", targets(s.id))));
     } else if (s.type === "approval") {
       card.append(field("What you are approving", text(s, "message", {rows: 3})));
     } else if (s.type === "wait") {
       card.append(field("Hours", text(s, "hours", {type: "number", step: "0.5", min: "0.5", size: 8})));
+    } else if (s.type === "event") {
+      const opts = EVENTS.map(e => [e.id, e.label, e.platform]);
+      if (isStart) opts.push(["schedule", "On a schedule", "Start only"], ["webhook", "Another system calls a link", "Start only"]);
+      if (!isStart && ["schedule", "webhook"].includes(s.source)) s.source = EVENTS[0].id;
+      card.append(field("What happens", select(s, "source", opts, render)));
+      const ev = EVENTS.find(e => e.id === s.source);
+      if (ev) card.append(field(ev.filter_label, text(s, "filter", {placeholder: "e.g. " + ev.hint})));
+      if (s.source === "schedule") {
+        s.every = s.every || "weekdays"; s.time = s.time || "09:00";
+        card.append(field("How often", select(s, "every", [["weekdays", "Every weekday"], ["daily", "Every day"], ["weekly", "Every week"], ["hours", "Every few hours"]], render)));
+        if (s.every === "weekly") card.append(field("Day", select(s, "weekday", WEEKDAYS.map((d, n) => [n, d]))));
+        if (s.every === "hours") card.append(field("Every how many hours", text(s, "hours", {type: "number", min: 1, size: 6})));
+        else card.append(field("At (HH:MM)", text(s, "time", {size: 6})));
+      }
+      if (s.source === "webhook") card.append(el("p", {class: "muted", text: "After saving, get the secret link on the Triggers page (New link)."}));
+      if (isStart) card.append(el("p", {class: "muted", text: "This starts the workflow. Later steps can use what happened as {{ '{{' }}steps." + s.id + ".output{{ '}}' }}."}));
+      else card.append(field("Give up after (hours)", text(s, "timeout_hours", {type: "number", min: 1, size: 6, placeholder: "72"})));
     }
     if (s.type !== "condition") card.append(field("Then go to", select(s, "next", targets(s.id))));
     box.append(card);
@@ -129,11 +173,14 @@ function render() {
 }
 document.querySelectorAll("[data-add]").forEach(b => b.addEventListener("click", () => {
   const type = b.dataset.add;
-  steps.push({id: newId(), type, name: "", next: "next", ...(type === "wait" ? {hours: 24} : {})}); render();
+  steps.push({id: newId(), type, name: "", next: "next", ...(type === "wait" ? {hours: 24} : {})});
+  if (steps.length === 1) start = steps[0].id;
+  render();
 }));
 document.getElementById("input_fields").addEventListener("change", render);
 document.getElementById("wf-form").addEventListener("submit", () => {
   document.getElementById("steps_json").value = JSON.stringify(steps);
+  document.getElementById("start_step").value = start;
 });
 render();
 </script>

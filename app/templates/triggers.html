@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% from "_macros.html" import icon, pill %}{% block body %}
-<div class="head"><div><h1>Triggers</h1><div class="sub">Start a task or workflow on a schedule, when a matching email arrives, or when another system calls a link.</div></div></div>
+<div class="head"><div><h1>Triggers</h1><div class="sub">Start a task or workflow on a schedule, when something happens on Gmail, Chat, Calendar, Meetings, Jira, Confluence, Drive, Sheets or Salesforce, or when another system calls a link.</div></div></div>
 {% if error %}<div class="err">{{ error }}</div>{% endif %}
 {% if secret %}<div class="ok"><b>Webhook link (shown once, copy it now):</b><br>
   <code style="user-select:all">{{ base }}/hooks/{{ secret }}</code><br>
@@ -12,6 +12,7 @@
     <span style="flex:1;min-width:260px"><b>{{ t.name }}</b> <span class="mut">→ {{ names[t.id] }}</span><br>
       <span class="mut sm">{{ describe(t) }}{% if t.each_account %} · for each of my accounts{% endif %}
       {% if t.kind == "schedule" and t.enabled and t.next_at %} · next {{ (t.next_at | lt("%d %b %H:%M")) }}{% endif %}
+      {% if t.kind == "event" %} · {{ "checked " ~ (t.last_checked_at | lt("%H:%M")) if t.last_checked_at else "not checked yet (your laptop checks every " ~ event_minutes ~ " min)" }}{% endif %}
       {% if t.kind == "email" %} · {{ "checked " ~ (t.last_checked_at | lt("%H:%M")) if t.last_checked_at else "not checked yet (your laptop checks every " ~ email_minutes ~ " min)" }}{% if t.last_checked_at and not t.baseline_done %}{% endif %}{% endif %}
       · started {{ t.fired_count }}</span>
       {% if t.last_error %}<br><span class="sm" style="color:var(--red)">{{ t.last_error }}</span>{% endif %}
@@ -33,7 +34,13 @@
     <label class="fld"><span>Start</span><select name="target" id="target" required><option value="">Choose a task or workflow…</option></select></label>
     <label class="fld"><span>Name</span><input name="name" value="{{ form.name or '' }}" placeholder="e.g. Morning health check"></label>
     <label class="fld"><span>When</span><select name="kind" id="kind">
-      <option value="schedule">On a schedule</option><option value="email">When a new email arrives</option><option value="webhook">When another system calls a link</option></select></label>
+      <option value="schedule">On a schedule</option><option value="event">When something happens on a platform</option><option value="email">When a new email arrives (simple)</option><option value="webhook">When another system calls a link</option></select></label>
+    <div id="k-event" class="fields">
+      <label class="fld"><span>What happens</span><select name="source" id="source"></select></label>
+      <label class="fld"><span id="flabel">Filter</span><input name="filter" id="filter" value="{{ form.filter or '' }}"></label>
+      <p class="mut sm" style="margin:0 0 0 120px">Your laptop checks every {{ event_minutes }} min with your own logins. The first check only notes what is already there.
+        Use <code>{{ "{{event.title}}" }}</code>, <code>{{ "{{event.text}}" }}</code>, <code>{{ "{{event.from}}" }}</code>, <code>{{ "{{event.link}}" }}</code> and <code>{{ "{{event.account}}" }}</code> in the inputs below.</p>
+    </div>
     <div id="k-schedule" class="fields">
       <label class="fld"><span>How often</span><span class="row" style="padding:0;color:inherit">
         <select name="every" id="every">{% for v, t in [("weekdays","Every weekday"),("daily","Every day"),("weekly","Every week"),("hours","Every few hours")] %}
@@ -56,15 +63,24 @@
 
 <script>
 const targets = {{ targets_json | safe }};
+const EVENTS = {{ events_json | safe }};
+const srcSel = document.getElementById("source");
+for (const p of [...new Set(EVENTS.map(e => e.platform))]) {
+  const g = document.createElement("optgroup"); g.label = p;
+  EVENTS.filter(e => e.platform === p).forEach(e => g.append(new Option(e.label, e.id))); srcSel.append(g);
+}
 const accounts = {{ accounts | tojson }};
 const form = {{ form | tojson }};
 const sel = document.getElementById("target");
 for (const t of targets) { const o = new Option(t.kind + ": " + t.name, t.key); sel.add(o); }
 if (form.target) sel.value = form.target;
 const kind = document.getElementById("kind"); if (form.kind) kind.value = form.kind;
+if (form.source) srcSel.value = form.source;
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function render() {
-  for (const k of ["schedule", "email", "webhook"]) document.getElementById("k-" + k).style.display = kind.value === k ? "" : "none";
+  for (const k of ["schedule", "email", "webhook", "event"]) document.getElementById("k-" + k).style.display = kind.value === k ? "" : "none";
+  const ev = EVENTS.find(e => e.id === srcSel.value);
+  if (ev) { document.getElementById("flabel").textContent = ev.filter_label; document.getElementById("filter").placeholder = "e.g. " + ev.hint; }
   const every = document.getElementById("every").value;
   document.getElementById("weekday").style.display = every === "weekly" ? "" : "none";
   document.getElementById("at").style.display = every === "hours" ? "none" : "";
@@ -72,7 +88,7 @@ function render() {
   const t = targets.find(x => x.key === sel.value);
   const box = document.getElementById("inputs"); box.innerHTML = "";
   for (const f of (t ? t.fields : [])) {
-    const val = form["in_" + f] ?? (kind.value === "email" && f === "account" ? "{{ '{{email.account}}' }}" : "");
+    const val = form["in_" + f] ?? (f === "account" && ["email", "event"].includes(kind.value) ? `{{ '{{' }}${kind.value}.account{{ '}}' }}` : "");
     let html = `<label class="fld"><span>${esc(f)}</span><span style="padding:0;color:inherit">`;
     if (f === "account") {
       html += `<input name="in_account" value="${esc(val)}" list="acc" placeholder="an account, or {{ '{{email.account}}' }}" style="width:60%">
@@ -84,7 +100,7 @@ function render() {
   }
 }
 document.body.insertAdjacentHTML("beforeend", `<datalist id="acc">${accounts.map(a => `<option value="${esc(a)}">`).join("")}</datalist>`);
-for (const el of [sel, kind, document.getElementById("every")]) el.addEventListener("change", render);
+for (const el of [sel, kind, srcSel, document.getElementById("every")]) el.addEventListener("change", render);
 render();
 </script>
 {% endblock %}

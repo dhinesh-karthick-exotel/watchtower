@@ -2,6 +2,8 @@
 
   schedule  every weekday / every day / every week at a time, or every N hours (the app's clock)
   webhook   another system POSTs JSON to a secret link
+  event     something happens on a platform (see shared/events.py): the runner checks with the person's own
+            logins every EVENT_CHECK_MINUTES. Like email, the first check only remembers what exists.
   email     a matching new email arrives. The Google login is on the laptop, so the runner checks Gmail
             (every EMAIL_CHECK_MINUTES) and tells the app what it found. The first check only remembers
             what is already there, so old emails never start runs. Each email starts at most one run.
@@ -25,13 +27,15 @@ from app import workflows as W
 from app.db import utcnow
 from app.models import Account, Run, Task, Trigger, TriggerSeen, User, Workflow
 from app.notify import notify
+from shared import events as E
+from shared.catalog import account_key
 
-KINDS = ("schedule", "webhook", "email")
+KINDS = ("schedule", "webhook", "email", "event")
 EVERY = ("weekdays", "daily", "weekly", "hours")
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 MAX_TRIGGERS = 50  # per person
 MAX_RUNS_PER_FIRE = 20  # "for each of my accounts" never starts more than this at once
-PLACEHOLDER = re.compile(r"\{\{\s*(email|webhook)\.([A-Za-z0-9_]+)\s*\}\}")
+PLACEHOLDER = re.compile(r"\{\{\s*(email|webhook|event)\.([A-Za-z0-9_]+)\s*\}\}")
 
 
 def minutes_setting(name: str, default: int = 5) -> int:
@@ -78,6 +82,9 @@ def describe(t: Trigger) -> str:
     if t.kind == "email":
         parts = [f"from {c['from']}" if c.get("from") else "", f"subject has '{c['subject']}'" if c.get("subject") else ""]
         return "New email " + (" and ".join(p for p in parts if p) or "(any)")
+    if t.kind == "event":
+        src = E.BY_ID.get(c.get("source"))
+        return (src.label if src else "Event") + (f" ({c['filter']})" if c.get("filter") else "")
     return "When another system calls its link"
 
 
@@ -124,6 +131,13 @@ def save(db: Session, user: User, t: Trigger | None, f: dict) -> tuple[Trigger, 
             config["time"] = f["time"]
             if every == "weekly":
                 config["weekday"] = int(f.get("weekday") or 0) % 7
+    elif kind == "event":
+        src = E.BY_ID.get(f.get("source"))
+        if not src:
+            raise HTTPException(400, "Choose what happens")
+        config = {"source": src.id, "filter": (f.get("filter") or "").strip()[:300]}
+        if src.filter_required and not config["filter"]:
+            raise HTTPException(400, f"Fill in {src.filter_label}")
     elif kind == "email":
         config = {"from": (f.get("from") or "").strip()[:200], "subject": (f.get("subject") or "").strip()[:200]}
         if not config["from"] and not config["subject"]:
@@ -146,6 +160,8 @@ def save(db: Session, user: User, t: Trigger | None, f: dict) -> tuple[Trigger, 
     t = t or Trigger(owner_id=user.id)
     changed_kind = t.kind != kind
     t.name = (f.get("name") or "").strip()[:200] or f"{row.name}: {kind}"
+    if t.config and t.config.get("start_node"):
+        config["start_node"] = True  # still the trigger of that workflow's start node
     t.target_type, t.target_id, t.kind, t.config, t.inputs, t.each_account = typ, row.id, kind, config, inputs, each
     t.enabled = True if new else t.enabled
     t.last_error = ""
@@ -155,7 +171,7 @@ def save(db: Session, user: User, t: Trigger | None, f: dict) -> tuple[Trigger, 
         t.secret_hash = S.hash_secret(secret)
     if kind != "webhook":
         t.secret_hash = None
-    if kind == "email" and (new or changed_kind):
+    if kind in ("email", "event") and (new or changed_kind or config != (t.config or {})):
         t.baseline_done = False
     t.next_at = next_time(config, utcnow()) if kind == "schedule" else None
     db.add(t)
@@ -213,7 +229,8 @@ def fire(db: Session, t: Trigger, values: dict | None = None) -> list[str]:
                 run.trigger_id = t.id
                 started.append(f"/runs/{run.id}")
             else:
-                wr = W.start(db, user, W.own_workflow(db, user, t.target_id), one)
+                wr = W.start(db, user, W.own_workflow(db, user, t.target_id), one,
+                             event=dict(values) if values and t.kind in ("event", "email", "webhook") else None)
                 wr.trigger_id = t.id
                 started.append(f"/workflow-runs/{wr.id}")
             db.commit()
@@ -307,3 +324,127 @@ def target_name(db: Session, t: Trigger) -> str:
 
 def started_by(db: Session, t: Trigger, limit: int = 5) -> list[Run]:
     return db.scalars(select(Run).where(Run.trigger_id == t.id).order_by(Run.id.desc()).limit(limit)).all()
+
+
+# ---------- event triggers and waiting event steps (the runner checks the platforms) ----------
+
+def account_in(db: Session, user_id: int, item: dict) -> str:
+    """The user's account an event is about: given by the check, the sender's email domain, or named in it."""
+    from shared.catalog import match_account
+    mine = S.user_accounts(db, user_id)
+    if item.get("account"):
+        return match_account(str(item["account"]), mine) or ""
+    found = account_for_email(db, user_id, str(item.get("from") or ""))
+    if found:
+        return found
+    text = account_key(f"{item.get('title', '')} {item.get('text', '')}")
+    named = [a for a in mine if account_key(a) and re.search(rf"\b{re.escape(account_key(a))}\b", text)]
+    return named[0] if len(named) == 1 else ""
+
+
+def event_values(db: Session, user_id: int, item: dict, source: str) -> dict:
+    return {"source": source, "title": str(item.get("title") or "")[:500], "text": str(item.get("text") or "")[:5000],
+            "from": str(item.get("from") or "")[:300], "link": str(item.get("link") or "")[:500],
+            "at": str(item.get("at") or "")[:40], "account": account_in(db, user_id, item)}
+
+
+def due_watches(db: Session, user_id: int) -> list[dict]:
+    """What this person's laptop should check now: event triggers and workflows waiting on an event step."""
+    every = timedelta(minutes=minutes_setting("EVENT_CHECK_MINUTES"))
+    out = []
+    for t in db.scalars(select(Trigger).where(Trigger.owner_id == user_id, Trigger.kind == "event",
+                                              Trigger.enabled.is_(True))):
+        if not t.last_checked_at or t.last_checked_at <= utcnow() - every:
+            out.append({"key": f"t{t.id}", "source": t.config.get("source"), "filter": t.config.get("filter", "")})
+    from app.models import WorkflowRun
+    for wr in db.scalars(select(WorkflowRun).where(WorkflowRun.owner_id == user_id,
+                                                   WorkflowRun.status == "waiting_event")):
+        step = next((x for x in wr.steps if x["id"] == wr.current), None)
+        res = (wr.results or {}).get(wr.current) or {}
+        last = res.get("checked_at")
+        if step and (not last or datetime.fromisoformat(last) <= utcnow() - every):
+            out.append({"key": f"w{wr.id}", "source": step["source"], "filter": step.get("filter", "")})
+    return [w for w in out if w["source"] in E.BY_ID]
+
+
+def events_found(db: Session, user_id: int, key: str, items: list[dict], error: str = "") -> int:
+    """The runner reports one check. Returns how many runs were started (or 1 if a waiting workflow moved on)."""
+    from app.models import WorkflowRun
+    if key.startswith("w") and key[1:].isdigit():
+        wr = db.get(WorkflowRun, int(key[1:]))
+        if not wr or wr.owner_id != user_id:
+            raise HTTPException(404)
+        if error:
+            step = wr.current
+            W._set(wr, step, checked_at=utcnow().isoformat(), error=error[:500])
+            db.commit()
+            return 0
+        source = next((x["source"] for x in wr.steps if x["id"] == wr.current), "")
+        return int(W.event_found(db, wr, items, lambda i: event_values(db, user_id, i, source)))
+    t = db.get(Trigger, int(key[1:])) if key.startswith("t") and key[1:].isdigit() else None
+    if not t or t.owner_id != user_id or t.kind != "event":
+        raise HTTPException(404)
+    t.last_checked_at = utcnow()
+    if error:
+        t.last_error = error[:1000]
+        db.commit()
+        return 0
+    new = []
+    for i in items[:50]:
+        k = str(i.get("id") or "")[:300]
+        if k and not db.get(TriggerSeen, (t.id, k)):
+            db.add(TriggerSeen(trigger_id=t.id, key=k))
+            new.append(i)
+    if not t.baseline_done:
+        t.baseline_done, t.last_error = True, ""
+        db.commit()
+        return 0
+    db.commit()
+    count = 0
+    for i in new:
+        values = event_values(db, t.owner_id, i, t.config.get("source", ""))
+        if "account" in (t.inputs or {}) and not t.each_account and not _fill(t.inputs["account"], values).strip():
+            t.last_error = f"Could not tell which of your accounts this is about: {values['title'][:100]}"
+            db.commit()
+            notify(db, t.owner_id, "failed", f"Event not matched to an account: {t.name}", t.last_error, "/triggers")
+            continue
+        count += len(fire(db, t, values))
+    return count
+
+
+def sync_start_trigger(db: Session, user: User, wf: Workflow):
+    """A workflow whose start step is an event step gets one trigger, kept in step with that node."""
+    t = next((x for x in db.scalars(select(Trigger).where(Trigger.owner_id == user.id,
+                                                             Trigger.target_type == "workflow",
+                                                             Trigger.target_id == wf.id))
+                 if (x.config or {}).get("start_node")), None)
+    step = W.start_step(wf)
+    if not step or step["type"] != "event":
+        if t:
+            t.enabled = False
+            db.commit()
+        return
+    src = step["source"]
+    kind = src if src in ("schedule", "webhook") else "event"
+    config = {k: v for k, v in step.items() if k in ("every", "time", "weekday", "hours")} if kind == "schedule" \
+        else ({"source": src, "filter": step.get("filter", "")} if kind == "event" else {})
+    config["start_node"] = True
+    fields = wf.input_fields or []
+    ref = "webhook" if kind == "webhook" else "event"
+    inputs = {f: (f"{{{{{ref}.account}}}}" if f == "account" else "") for f in fields} if kind != "schedule" \
+        else {f: "" for f in fields if f != "account"}
+    new = t is None
+    t = t or Trigger(owner_id=user.id, target_type="workflow", target_id=wf.id, fired_count=0)
+    changed = new or t.kind != kind or {k: v for k, v in (t.config or {}).items()} != config
+    t.name, t.kind, t.config, t.inputs = f"{wf.name}: start node", kind, config, inputs
+    t.each_account = kind == "schedule" and "account" in fields
+    t.enabled = True
+    if kind == "webhook" and not t.secret_hash:
+        t.secret_hash = S.hash_secret(secrets.token_urlsafe(24))  # a fresh link is shown on the Triggers page
+    if kind != "webhook":
+        t.secret_hash = None
+    if changed:
+        t.baseline_done = False
+        t.next_at = next_time(config, utcnow()) if kind == "schedule" else None
+    db.add(t)
+    db.commit()

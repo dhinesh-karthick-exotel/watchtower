@@ -291,3 +291,116 @@ def test_editor_saves_and_shows_errors(app, asha_tools):
         db.get(Task, 1).name = "</script><b>x"
         db.commit()
     assert "</script><b>x" not in c.get("/workflows/new").text
+
+
+# ---------- start step, event steps, situation and event checks ----------
+
+def test_any_step_can_be_the_start(app):
+    with app.state.Session() as db:
+        wf = W.save(db, user(app, ASHA), None, "Start later", "", "account", [
+            {"id": "s1", "type": "approval", "message": "never reached"},
+            {"id": "s2", "type": "wait", "hours": 1}], start="s2")
+        assert wf.start_step == "s2"
+        wf_id = wf.id
+    _, wr_id = start(app, wf_id, account="Acme Corp")
+    assert wrun(app, wr_id).status == "waiting_time" and "s1" not in wrun(app, wr_id).results
+
+
+def test_event_start_node_creates_its_trigger_and_starts_with_the_event(app):
+    from app.models import Trigger
+    from runner.watch import mock_event
+    wf_id = make_wf(app, [
+        {"id": "s1", "type": "event", "source": "jira.issue", "filter": "project = CS"},
+        {"id": "s2", "type": "approval", "message": "Look at {{steps.s1.output}}"},
+    ], fields="account")
+    with app.state.Session() as db:
+        t = db.scalar(select(Trigger).where(Trigger.target_id == wf_id, Trigger.target_type == "workflow"))
+        assert t.kind == "event" and t.config["source"] == "jira.issue" and t.config["start_node"]
+        assert t.inputs == {"account": "{{event.account}}"}
+    client = pair_runner(app, ASHA)
+    eng, _ = engine(client, [])
+    mock_event("jira.issue", "CS-1 old issue", "already there")
+    run(eng.check_events())  # first check only remembers what is there
+    mock_event("jira.issue", "CS-2 Acme Corp IVR down", "Priority High", sender="priya@example.com")
+    with app.state.Session() as db:
+        db.get(Trigger, t.id).last_checked_at = None  # due again
+        db.commit()
+    run(eng.check_events())
+    with app.state.Session() as db:
+        wr = db.scalar(select(WorkflowRun).where(WorkflowRun.workflow_id == wf_id))
+        assert wr.input["account"] == "Acme Corp"  # named in the issue
+        assert wr.results["s1"]["output"]["title"] == "CS-2 Acme Corp IVR down"
+        assert wr.status == "waiting_approval" and "CS-2" in wr.results["s2"]["message"]
+
+
+def test_event_step_later_in_a_workflow_waits_for_it_or_times_out(app):
+    from runner.watch import mock_event
+    wf_id = make_wf(app, [
+        {"id": "s1", "type": "approval", "message": "go"},
+        {"id": "s2", "type": "event", "source": "sf.case", "filter": "", "timeout_hours": 24},
+        {"id": "s3", "type": "wait", "hours": 1},
+    ], fields="account")
+    c, wr_id = start(app, wf_id, account="Acme Corp")
+    c.post(f"/workflow-runs/{wr_id}/decide", data={"decision": "approve"})
+    assert wrun(app, wr_id).status == "waiting_event"
+    client = pair_runner(app, ASHA)
+    eng, _ = engine(client, [])
+    run(eng.check_events())  # baseline
+    mock_event("sf.case", "Case 00009: SMS failing", "Priority P1", account="Acme Corp")
+    with app.state.Session() as db:
+        wr = db.get(WorkflowRun, wr_id)
+        W._set(wr, "s2", checked_at=(utcnow() - timedelta(hours=1)).isoformat())
+        db.commit()
+    run(eng.check_events())
+    wr = wrun(app, wr_id)
+    assert wr.results["s2"]["output"]["account"] == "Acme Corp" and wr.status == "waiting_time"
+
+    # A second run that never sees the event gives up after its timeout
+    c, wr2 = start(app, wf_id, account="Acme Corp")
+    c.post(f"/workflow-runs/{wr2}/decide", data={"decision": "approve"})
+    with app.state.Session() as db:
+        db.get(WorkflowRun, wr2).resume_at = utcnow() - timedelta(minutes=1)
+        db.commit()
+        W.tick(db)
+    assert wrun(app, wr2).results["s2"]["output"] == "timed out"
+
+
+@pytest.mark.parametrize("answer,branch", [("YES, the customer is angry.", "s2"), ("No. All calm.", "end")])
+def test_situation_check_is_a_small_claude_run_that_answers_yes_or_no(app, answer, branch):
+    wf_id = make_wf(app, [
+        {"id": "s1", "type": "condition", "check": "situation", "question": "Is the customer unhappy?",
+         "about": "{{input.request}}", "then": "s2", "otherwise": "end"},
+        {"id": "s2", "type": "approval", "message": "Escalate"},
+    ])
+    client = pair_runner(app, ASHA)
+    _, wr_id = start(app, wf_id, account="Acme Corp", request="We are leaving next month!")
+    eng, fake = engine(client, [("final", answer)])
+    bundle = run(claim_and_handle(client, eng))
+    assert bundle.tool_levels == {} and "We are leaving" in fake.inputs[0]
+    wr = wrun(app, wr_id)
+    assert wr.results["s1"]["output"] == ("yes" if branch == "s2" else "no")
+    assert wr.status == ("waiting_approval" if branch == "s2" else "done")
+
+
+def test_event_check_may_only_read_that_platform(app):
+    wf_id = make_wf(app, [{"id": "s1", "type": "condition", "check": "event", "platform": "Salesforce",
+                           "question": "Is there an open P1 case for {{input.account}}?", "then": "end",
+                           "otherwise": "end"}])
+    client = pair_runner(app, ASHA)
+    start(app, wf_id, account="Acme Corp", request="x")
+    eng, fake = engine(client, [("final", "NO")])
+    bundle = run(claim_and_handle(client, eng))
+    assert set(bundle.tool_levels) and all(t.startswith("sf.") for t in bundle.tool_levels)
+    assert "sf.update_case" not in bundle.tool_levels and "sf.query" in bundle.tool_levels
+
+
+def test_bad_event_and_check_steps_are_refused(app):
+    for steps, msg in [
+        ([{"id": "s1", "type": "approval", "message": "x"}, {"id": "s2", "type": "event", "source": "schedule",
+                                                              "every": "daily", "time": "09:00"}], "only start"),
+        ([{"id": "s1", "type": "event", "source": "jira.issue", "filter": ""}], "JQL"),
+        ([{"id": "s1", "type": "condition", "check": "event", "platform": "Nowhere", "question": "x?"}], "where to look"),
+        ([{"id": "s1", "type": "condition", "check": "situation", "question": ""}], "question"),
+    ]:
+        with pytest.raises(HTTPException, match=msg), app.state.Session() as db:
+            W.save(db, user(app, ASHA), None, "Bad", "", "account", steps)

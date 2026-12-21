@@ -72,6 +72,16 @@ class AppClient:
     async def wait_checked(self, run_id: int):
         await self._post(f"/runner/v1/runs/{run_id}/wait-checked")
 
+    async def event_watches(self) -> list[P.EventWatchOut]:
+        r = await self.http.get("/runner/v1/event-watches")
+        if r.status_code == 404:  # an older app
+            return []
+        r.raise_for_status()
+        return [P.EventWatchOut(**x) for x in r.json()]
+
+    async def events_found(self, key: str, found: P.EventsFoundIn):
+        await self._post(f"/runner/v1/event-watches/{key}/found", found)
+
     async def email_triggers(self) -> list[P.EmailTriggerOut]:
         r = await self.http.get("/runner/v1/email-triggers")
         r.raise_for_status()

@@ -84,7 +84,7 @@ runner/   the laptop program
   chat_bridge.py   local MCP bridge for the Claude desktop app and terminal
   desktop_config.py   adds/removes Watchtower in the Claude desktop app settings
   providers/       claude_agent.py (Agent SDK), claude_connectors.py, fake.py (tests)
-tests/    192 tests
+tests/    201 tests
 docs/     TECHNICAL.md, SETUP.md, PRODUCT.md
 ```
 
@@ -126,8 +126,19 @@ inputs and chosen tools are sent).
 Steps run in order (`app/workflows.py`): **task** (inputs can use `{{input.x}}` and `{{steps.s1.output}}`;
 tools can be narrowed for that step), **tool call** (one tool, fixed input, as a small Haiku run, so approvals
 work the same), **condition** (equals, contains, greater than, is empty...; go to a step or end), **approval**
-(pause until approve or reject) and **wait** (hours). The app moves the workflow forward; every task or tool
-step is a normal run on the owner's laptop. A running workflow keeps a copy of its steps. A failed or cancelled
+(pause until approve or reject), **wait** (hours) and **event**. Any step can be the **start step**
+(`Workflow.start_step`, default the first). The app moves the workflow forward; every task or tool
+step is a normal run on the owner's laptop.
+
+- **Event step** (`shared/events.py`): something happens on Gmail, Google Chat, Calendar, Meetings, Jira,
+  Confluence, Drive, Sheets or Salesforce (new case, opportunity stage change), or (start step only) a schedule
+  or webhook. As the start step, saving the workflow keeps one trigger in step with it (`config.start_node`);
+  when it fires, the event step is already done and its output is the event (`title, text, from, link, at,
+  account`). Later in a workflow it waits (`waiting_event`) until the event happens or `timeout_hours` pass
+  (output "timed out").
+- **Condition checks**: `value` (equals, contains, greater than...), `situation` (a yes/no question about some
+  text, judged by Claude with no tools) and `event` (a yes/no question answered with one platform's read tools
+  only). The last two are small Haiku runs on the laptop (`condition_task`); the first word must be YES or NO. A running workflow keeps a copy of its steps. A failed or cancelled
 step ends it; loops stop after 60 steps. Placeholders are plain text substitution, never code.
 
 **Triggers** (`app/triggers.py`): a trigger starts a task or workflow with fixed inputs.
@@ -141,6 +152,14 @@ step ends it; loops stop after 60 steps. Placeholders are plain text substitutio
   and reports what it found. The app ignores emails it has seen (per trigger) and, on the first check, only
   remembers what is already there. `{{email.from|subject|text|account}}`; the account comes from the sender's
   domain matched against **Admin → account email domains**. Email text is data for the agent, never instructions.
+
+- *Platform event* (`kind = "event"`): source and filter from `shared/events.py`. The runner asks the app what
+  is due (`GET /runner/v1/event-watches`, every `EVENT_CHECK_MINUTES`, default 5; this includes workflows
+  waiting on an event step) and checks with the person's own logins: connector sources through a small Haiku
+  run limited to that source's read tools, Salesforce through the sf CLI (last 2 days, only their accounts).
+  Items have stable ids; the app ignores ids it has seen and the first check only remembers what exists.
+  `{{event.title|text|from|link|account}}`; the account is given (Salesforce), matched by email domain, or
+  named in the item.
 
 **Notifications** (`app/notify.py`): approval needed, run failed or stopped, no reply in time, trigger could not
 start. They show on the bell page and sidebar badges. Each laptop takes undelivered ones about every 15 seconds
@@ -198,7 +217,7 @@ people's tasks, runs, skills or knowledge. First admin: `python -m app.admin cre
 | Live replies | wait_for_reply reads real Chat or Gmail threads every 5 min; live reminders |
 | Library | Publish, version, search, rate, comment, copy (with skills / tasks); feedback and stats |
 | UI | Sidebar layout, Home dashboard, Approvals inbox with field editing, Runs list, restyled pages |
-| Quality | 192 tests; end-to-end run with real Claude on sample data (69/69 checks, see TEST-PLAN.md); live Gmail reader check; earlier live checks (Calendar, Chat approval), Claude terminal over MCP |
+| Quality | 201 tests; end-to-end run with real Claude on sample data (69/69 checks, see TEST-PLAN.md); live Gmail reader check; earlier live checks (Calendar, Chat approval), Claude terminal over MCP |
 
 ## 9. Pending (in order)
 

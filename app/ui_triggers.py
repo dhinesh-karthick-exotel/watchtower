@@ -8,6 +8,7 @@ from app import services as S, triggers as T
 from app.models import Run, Task, Trigger, Workflow, WorkflowRun
 from app.runner_api import get_db
 from app.ui import back, base_url, page, user_dep
+from shared import events as E
 
 router = APIRouter()
 
@@ -34,7 +35,9 @@ def _page(request, db, user, error="", form=None, secret="", secret_for=None, ed
                 names={t.id: T.target_name(db, t) for t in rows}, edit=edit,
                 targets_json=json.dumps(_targets(db, user)).replace("<", "\\u003c"),
                 accounts=S.user_accounts(db, user.id), weekdays=T.WEEKDAYS, tz=str(T.app_tz()),
-                email_minutes=T.minutes_setting("EMAIL_CHECK_MINUTES"))
+                email_minutes=T.minutes_setting("EMAIL_CHECK_MINUTES"),
+                event_minutes=T.minutes_setting("EVENT_CHECK_MINUTES"),
+                events_json=json.dumps(E.for_screens()).replace("<", "\\u003c"))
 
 
 @router.get("/triggers", response_class=HTMLResponse)

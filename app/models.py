@@ -219,6 +219,7 @@ class Workflow(Base):
     updated_at: Mapped[datetime] = mapped_column(default=utcnow)
     copied_from: Mapped[int | None] = mapped_column(Integer, default=None)  # library item id
     auto_actions: Mapped[bool] = mapped_column(Boolean, default=False)  # internal actions skip approval
+    start_step: Mapped[str] = mapped_column(String(20), default="")  # "" = the first step
 
 
 class WorkflowRun(Base):

@@ -150,6 +150,18 @@ class EmailTriggerOut(BaseModel):
     baseline: bool  # first check: only remember what exists
 
 
+class EventWatchOut(BaseModel):
+    key: str  # "t<trigger id>" or "w<workflow run id>"
+    source: str  # shared/events.py
+    filter: str = ""
+    accounts: list[str] = []  # the person's accounts (Salesforce checks look only at these)
+
+
+class EventsFoundIn(BaseModel):
+    items: list[dict[str, Any]] = []  # {"id", "title", "text", "from", "link", "at", "account"?}
+    error: str = ""
+
+
 class EmailsFoundIn(BaseModel):
     emails: list[dict[str, Any]] = []  # {"id", "from", "subject", "text"}
     error: str = ""

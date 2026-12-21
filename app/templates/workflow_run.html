@@ -37,5 +37,5 @@
 </div>
 {% endfor %}
 {% if wr.status in ("done", "failed") %}{{ feedback_form("/workflow-runs/" ~ wr.id ~ "/feedback", feedback) }}{% endif %}
-{% if wr.status in ("running", "waiting_step", "waiting_time") %}<script>setTimeout(() => location.reload(), 4000)</script>{% endif %}
+{% if wr.status in ("running", "waiting_step", "waiting_time", "waiting_event") %}<script>setTimeout(() => location.reload(), 4000)</script>{% endif %}
 {% endblock %}

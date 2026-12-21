@@ -31,10 +31,38 @@ def tool_rows(db, user, task: Task | None):
     return groups
 
 
+HELPERS = "Helpers"
+
+
+def tool_groups(db, user, task: Task | None) -> list[dict]:
+    """The simple picker: per platform, one Read switch (all its read tools) and a checkbox per action."""
+    chosen = set((task.tool_levels if task else {}) or {})
+    out: dict[str, dict] = {}
+    for g, rows in tool_rows(db, user, task).items():
+        name = HELPERS if g == "Engine" else g
+        grp = out.setdefault(name, dict(name=name, reads=[], actions=[], read_on=False, available=None, reason=""))
+        for r in rows:
+            if r["info"].kind == "READ" and name != HELPERS:
+                grp["reads"].append(r["info"])
+                grp["read_on"] = grp["read_on"] or r["info"].id in chosen
+            else:
+                grp["actions"].append(r)
+            if r["available"] is not None and not grp["available"]:  # ok if any tool of the platform works
+                grp["available"], grp["reason"] = r["available"], r["reason"]
+    return list(out.values())
+
+
+def picked_tools(form) -> list[str]:
+    """Ticked actions plus every read tool of each platform whose Read switch is on."""
+    on = set(form.getlist("read"))
+    return list(dict.fromkeys(form.getlist("tools") + [t.id for t in TOOLS if t.kind == "READ" and t.group in on
+                                                        and not t.always_on]))
+
+
 def editor(request, db, user, task, error=""):
     skills = db.scalars(select(Skill).where(Skill.owner_id == user.id).order_by(Skill.name)).all()
     cols = db.scalars(select(KnowledgeCollection).where(KnowledgeCollection.owner_id == user.id)).all()
-    return page(request, "task_edit.html", user=user, task=task, groups=tool_rows(db, user, task), levels=LEVELS,
+    return page(request, "task_edit.html", user=user, task=task, groups=tool_groups(db, user, task), levels=LEVELS,
                 skills=skills, collections=cols, error=error)
 
 
@@ -55,7 +83,7 @@ def task_edit(task_id: int, request: Request, user=Depends(user_dep), db: Sessio
 async def task_save(request: Request, user=Depends(user_dep), db: Session = Depends(get_db)):
     form = await request.form()
     f = {k: v for k, v in form.items()}
-    f.update(tools=form.getlist("tools"), skills=form.getlist("skills"), knowledge=form.getlist("knowledge"))
+    f.update(tools=picked_tools(form), skills=form.getlist("skills"), knowledge=form.getlist("knowledge"))
     task = db.get(Task, int(f["task_id"])) if f.get("task_id") else None
     try:
         S.save_task(db, user, task, f)

@@ -193,12 +193,16 @@ def run_task(db: Session, run: Run) -> Task:
     """The task a run follows. A workflow tool step has no saved task: it gets a one-tool task."""
     if run.task_id:
         return db.get(Task, run.task_id)
-    from app.workflows import tool_step_task
+    from app.workflows import condition_task, tool_step_task
+    if (run.spec or {}).get("condition"):
+        return condition_task(run.spec["condition"])
     return tool_step_task((run.spec or {})["tool_step"])
 
 
 def run_title(db: Session, run: Run) -> str:
     """The task name; for a workflow's tool step, the step's own name (the hidden one-tool task is not useful)."""
+    if run.workflow_run_id and run.step_id and (run.spec or {}).get("condition"):
+        return f"Check: {run.spec['condition'].get('question', '')[:80]}"
     if run.workflow_run_id and run.step_id and (run.spec or {}).get("tool_step"):
         from app.models import WorkflowRun
         wr = db.get(WorkflowRun, run.workflow_run_id)

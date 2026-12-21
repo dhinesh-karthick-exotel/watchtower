@@ -18,27 +18,28 @@
   </div>
 
   <div class="card">
-    <h3>Tools this task may use</h3>
-    <p class="muted">Only ticked tools are given to the agent. Leave the level on "my default" or pick a stricter one;
-      a task can never be looser than your default (Settings).</p>
-    {% for group, rows in groups.items() %}
-      <h4 style="margin-bottom:4px">{{ group }}</h4>
-      <table>
-      {% for r in rows %}
-        <tr>
-          <td style="width:38%"><label><input type="checkbox" name="tools" value="{{ r.info.id }}" {% if r.chosen %}checked{% endif %}>
-            <code>{{ r.info.id }}</code></label> <span class="status">{{ r.info.kind }}</span></td>
-          <td class="muted" style="width:32%">{{ r.info.description }}</td>
-          <td><select name="level_{{ r.info.id }}">
-                <option value="">my default ({{ r.default }})</option>
-                {% for l in levels %}{% if levels.index(l) <= levels.index(r.default) %}
-                <option {% if r.level == l %}selected{% endif %}>{{ l }}</option>{% endif %}{% endfor %}
-              </select></td>
-          <td class="muted">{% if r.available is none %}{{ r.reason }}{% elif r.available %}✓ {{ r.reason }}{% else %}<span style="color:#b45309">✗ {{ r.reason }}</span>{% endif %}</td>
-        </tr>
-      {% endfor %}
-      </table>
+    <h3>What this task may use</h3>
+    <p class="muted">Turn on <b>Read</b> for each place the agent should look, and tick the actions it may take.
+      Actions only happen when the task asks for them, and wait for your approval unless the task is Automatic.</p>
+    <div class="tpick">
+    {% for g in groups %}
+      <div class="tp-row">
+        <div class="tp-name"><b>{{ g.name }}</b>
+          {% if g.available is none %}<span class="mut sm">{{ g.reason }}</span>
+          {% elif g.available %}<span class="mut sm">✓ ready</span>
+          {% else %}<span class="sm" style="color:#b45309">✗ {{ g.reason }}</span>{% endif %}</div>
+        <div>
+          {% if g.reads %}<label class="tp-read" title="{% for t in g.reads %}{{ t.description }}&#10;{% endfor %}">
+            <input type="checkbox" name="read" value="{{ g.name }}" {% if g.read_on %}checked{% endif %}> Read
+            <span class="mut sm">({{ g.reads | length }} tools)</span></label>{% endif %}
+          {% if g.actions %}<div class="tp-acts">{% if g.reads %}<span class="mut sm">Actions:</span>{% endif %}
+            {% for r in g.actions %}<label title="{{ r.info.description }}"><input type="checkbox" name="tools"
+              value="{{ r.info.id }}" {% if r.chosen %}checked{% endif %}> {{ r.info.description | replace('.', '') }}</label>
+            {% endfor %}</div>{% endif %}
+        </div>
+      </div>
     {% endfor %}
+    </div>
   </div>
 
   <div class="card">
